@@ -109,6 +109,9 @@ def run_benchmark(settings: Any, categories: list[dict[str, str]], codiv_key: st
     summary: dict[str, dict[str, Any]] = {}
     cases: list[dict[str, Any]] = []
     models = ("configured-generative", *MODELS)
+    # The existing classifier prompt reads `name_ru`, while Codiv receives
+    # option descriptions. Use the same category definition in both paths.
+    generation_categories = [{**c, "name_ru": c["description"]} for c in categories]
     client = httpx.Client(timeout=settings.llm_timeout_seconds)
     try:
         for doc in CORPUS:
@@ -118,7 +121,7 @@ def run_benchmark(settings: Any, categories: list[dict[str, str]], codiv_key: st
                 try:
                     if model == "configured-generative":
                         suggestion, warnings, provider, actual_model, error = classify(
-                            doc["text"], settings, categories
+                            doc["text"], settings, generation_categories
                         )
                         if error or not suggestion:
                             raise RuntimeError("classifier returned no suggestion")
