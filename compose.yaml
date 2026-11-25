@@ -1,0 +1,28 @@
+services:
+  app:
+    build: .
+    image: ai-archivist:0.1
+    env_file: [.env]
+    environment:
+      DATA_DIR: /data
+      CATEGORIES_PATH: /srv/config/categories.json
+    volumes:
+      - aiarch-data:/data
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
+    restart: unless-stopped
+  worker:
+    build: .
+    image: ai-archivist:0.1
+    env_file: [.env]
+    environment:
+      DATA_DIR: /data
+      CATEGORIES_PATH: /srv/config/categories.json
+    volumes:
+      - aiarch-data:/data
+    command: ["python", "-m", "app.worker"]
+    restart: unless-stopped
+
+volumes:
+  aiarch-data:

@@ -5,5 +5,3 @@ __pycache__/
 *.pyc
 .pytest_cache/
 *.sqlite3
-fixtures/*
-!fixtures/.gitkeep
