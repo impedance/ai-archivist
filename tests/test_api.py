@@ -165,3 +165,32 @@ def test_AC02_pdf_scanned_page_gets_ocr_without_rereading_text_pages(env):
     extraction = c.get(f"/api/documents/{doc_id}/files/extraction").json()
     assert extraction["data"]["ocr_pages"] == [1, 3]
     assert c.get(f"/api/documents/{doc_id}/files/original").content == original
+
+
+def test_AC02_pdf_ocr_failure_keeps_text_from_other_pages(env, monkeypatch):
+    """AC02: one failed page OCR keeps text already extracted from the document."""
+    from pdf2image import convert_from_path
+
+    def fail_appendix(*args, **kwargs):
+        if kwargs.get("first_page") == kwargs.get("last_page") == 3:
+            raise RuntimeError("synthetic OCR failure")
+        return convert_from_path(*args, **kwargs)
+
+    monkeypatch.setattr("pdf2image.convert_from_path", fail_appendix)
+    c = env["client"]
+    original = make_mixed_quality_pdf_bytes()
+    doc_id = upload(c, "mixed-pages-ocr-failure.pdf", original,
+                    "application/pdf").json()["accepted"][0]["id"]
+    process_all(env)
+
+    assert c.get(f"/api/documents/{doc_id}").json()["status"] == "awaiting_review"
+    content = c.get(f"/api/documents/{doc_id}/files/content").text
+    assert "SCANNED MAIN BODY" in content
+    assert "TEXT PAGE CONTROL 00" in content
+    extraction = c.get(f"/api/documents/{doc_id}/files/extraction").json()
+    assert extraction["status"] == "partial"
+    assert extraction["data"]["ocr_pages"] == [1]
+    assert extraction["data"]["ocr_failed_pages"] == [3]
+    detail = c.get(f"/api/documents/{doc_id}").json()
+    assert "OCR не удался на страницах 3" in " ".join(detail["warnings"])
+    assert c.get(f"/api/documents/{doc_id}/files/original").content == original
