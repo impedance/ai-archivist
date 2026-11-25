@@ -124,35 +124,18 @@ def _ocr_image(image, langs: str) -> str:
     return pytesseract.image_to_string(image, lang=langs.replace(",", "+"))
 
 
-def _page_ranges(page_numbers: list[int]) -> list[tuple[int, int]]:
-    """Group one-based page numbers into contiguous ranges for rendering."""
-    if not page_numbers:
-        return []
-    ranges = []
-    start = previous = page_numbers[0]
-    for page_number in page_numbers[1:]:
-        if page_number != previous + 1:
-            ranges.append((start, previous))
-            start = page_number
-        previous = page_number
-    ranges.append((start, previous))
-    return ranges
-
-
 def _pdf_ocr_pages(path: str, langs: str,
                    page_numbers: list[int]) -> dict[int, str]:
     from pdf2image import convert_from_path
 
     recognized: dict[int, str] = {}
-    for first_page, last_page in _page_ranges(page_numbers):
+    for page_number in page_numbers:
         images = convert_from_path(
-            path, dpi=200, first_page=first_page, last_page=last_page)
+            path, dpi=200, first_page=page_number, last_page=page_number)
         try:
-            expected = last_page - first_page + 1
-            if len(images) != expected:
-                raise RuntimeError("PDF renderer returned an incomplete page range")
-            for page_number, image in zip(range(first_page, last_page + 1), images):
-                recognized[page_number] = _ocr_image(image, langs).strip()
+            if len(images) != 1:
+                raise RuntimeError("PDF renderer returned an incomplete page")
+            recognized[page_number] = _ocr_image(images[0], langs).strip()
         finally:
             for image in images:
                 image.close()
