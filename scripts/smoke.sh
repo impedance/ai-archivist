@@ -1,25 +1,73 @@
 #!/bin/bash
-# Smoke: clean (AC01) or kept-data run: health -> upload -> review -> approve
-# -> archive -> persistence (AC05-AC07).
-# By default RESETS the local volume (clean-room check). Use --keep-data to skip.
+# Smoke: isolated test project (AC01, AC05-AC07).
+#
+# Isolation contract (v0.2 safety checkpoint, issue #1):
+#   - DEFAULT run uses an independent Compose project (aiarch-test),
+#     its own volume (aiarch-test_aiarch-data) and its own port (18080).
+#   - It NEVER touches the live project/volume (ai-archivist_aiarch-data).
+#   - Live archive+inbox fingerprint is taken BEFORE and AFTER; any
+#     change aborts with FAIL (volatile /state excluded: heartbeat/WAL).
+#   - Only fixtures/ are uploaded; no real documents, no external calls.
+#   - Cleanup (`down -v`) removes ONLY the test volume. There is no flag
+#     that resets the live volume — not even explicit clean mode.
+# Usage:
+#   scripts/smoke.sh              # isolated run, cleanup afterwards
+#   scripts/smoke.sh --keep-data  # leave test stack up for debugging
 set -euo pipefail
-KEEP=""
-[ "${1:-}" = "--keep-data" ] && KEEP=1
-BASE="${BASE:-http://localhost:8080}"
+
+TEST_PROJECT="${TEST_PROJECT:-aiarch-test}"
+TEST_PORT="${TEST_PORT:-18080}"
+LIVE_PROJECT="ai-archivist"
+LIVE_VOL="ai-archivist_aiarch-data"
+BASE="${BASE:-http://localhost:${TEST_PORT}}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-if [ -z "$KEEP" ]; then
-  echo "== clean-room reset (docker compose down -v, up --build) =="
-  docker compose down -v >/dev/null 2>&1 || true
-  docker compose up -d --build >/dev/null
-  sleep 10
+if [ "$TEST_PROJECT" = "$LIVE_PROJECT" ]; then
+  echo "REFUSAL: TEST_PROJECT must not be the live project ($LIVE_PROJECT)" >&2
+  exit 1
 fi
+if [ "$TEST_PORT" = "8080" ]; then
+  echo "REFUSAL: TEST_PORT must not be the live port 8080" >&2
+  exit 1
+fi
+
+# Which volume will the test project actually mount? Compose prefixes the
+# top-level volume key with the project name: <project>_aiarch-data.
+# Prove it is not the live volume — before (by name) and after up (inspect).
+TEST_VOL="${TEST_PROJECT}_aiarch-data"
+echo "== isolation: test volume=[$TEST_VOL] live volume=[$LIVE_VOL] =="
+if [ "$TEST_VOL" = "$LIVE_VOL" ]; then
+  echo "REFUSAL: test project would mount the live volume" >&2
+  exit 1
+fi
+
+fingerprint_live() {
+  docker run --rm -v "$LIVE_VOL:/live:ro" alpine \
+    sh -c 'find /live/archive /live/inbox -type f -exec sha256sum {} + 2>/dev/null | sort' \
+    > "$1" 2>/dev/null || echo "NO_LIVE_VOLUME" > "$1"
+}
+
+echo "== live fingerprint (before) =="
+fingerprint_live "$TMP/live_before.txt"
+wc -l < "$TMP/live_before.txt"
+
+echo "== test stack up (project=$TEST_PROJECT, port=$TEST_PORT) =="
+APP_PORT="$TEST_PORT" docker compose -p "$TEST_PROJECT" up -d --build >/dev/null
+echo "== verify mounted volume is the test one =="
+MOUNTED="$(docker inspect "$TEST_PROJECT-app-1" --format '{{range .Mounts}}{{.Name}} {{end}}')"
+echo "mounted: $MOUNTED"
+case "$MOUNTED" in
+  *"$LIVE_VOL"*) echo "REFUSAL: test container mounts live volume" >&2; exit 1;;
+  *"$TEST_VOL"*) echo "mount OK";;
+  *) echo "REFUSAL: unexpected mount [$MOUNTED]" >&2; exit 1;;
+esac
+sleep 12
 
 echo "== health =="
 curl -sf "$BASE/healthz"; echo
 
-echo "== upload =="
+echo "== upload (fixtures only) =="
 for f in fixtures/contract.docx fixtures/act_scan.png; do
   [ -f "$f" ] || { echo "missing $f — run: .venv/bin/python scripts/make_fixtures.py"; exit 1; }
 done
@@ -30,7 +78,8 @@ ID="$(python3 -c "import json;print(json.load(open('$UPLOAD_OUT'))['accepted'][0
 echo "ID=$ID"
 
 echo "== wait for review (60s) =="
-for i in $(seq 1 30); do
+ST=""
+for _ in $(seq 1 30); do
   ST="$(curl -sf "$BASE/api/documents/$ID" | python3 -c "import json,sys;print(json.load(sys.stdin)['status'])")"
   echo "status=$ST"
   [ "$ST" = "awaiting_review" ] && break
@@ -49,9 +98,25 @@ curl -sf "$BASE/api/index.json" | python3 -c "import json,sys;idx=json.load(sys.
 echo "== download content =="
 curl -sf "$BASE/api/documents/$ID/files/content" | head -c 300; echo
 
-echo "== restart persistence =="
-docker compose restart app worker >/dev/null
+echo "== restart persistence (test project only) =="
+docker compose -p "$TEST_PROJECT" restart app worker >/dev/null
 sleep 6
 curl -sf "$BASE/api/documents/$ID" | python3 -c "import json,sys;d=json.load(sys.stdin);assert d['status']=='archived', d['status'];print('persistence OK')"
 curl -sf "$BASE/api/index.json" | python3 -c "import json,sys;assert any(e['id']=='$ID' for e in json.load(sys.stdin));print('index links valid')"
-echo "SMOKE PASS"
+
+echo "== live fingerprint (after) — must be unchanged =="
+fingerprint_live "$TMP/live_after.txt"
+if ! diff -q "$TMP/live_before.txt" "$TMP/live_after.txt" >/dev/null; then
+  echo "FAIL: live volume changed during isolated run!" >&2
+  diff "$TMP/live_before.txt" "$TMP/live_after.txt" | head -n 20 >&2
+  exit 1
+fi
+echo "live archive untouched: OK ($(wc -l < "$TMP/live_after.txt") files, identical hash list)"
+
+if [ "${1:-}" = "--keep-data" ]; then
+  echo "SMOKE PASS (test stack left up: $TEST_PROJECT on :$TEST_PORT)"
+else
+  echo "== cleanup test project only =="
+  docker compose -p "$TEST_PROJECT" down -v >/dev/null
+  echo "SMOKE PASS"
+fi
