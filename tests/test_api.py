@@ -17,6 +17,32 @@ def make_docx_bytes() -> bytes:
     return buf.getvalue()
 
 
+def make_mixed_quality_pdf_bytes() -> bytes:
+    from PIL import Image, ImageDraw, ImageFont
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen import canvas
+
+    scan = Image.new("RGB", (612, 792), "white")
+    draw = ImageDraw.Draw(scan)
+    font = ImageFont.load_default(size=36)
+    draw.text((45, 360), "SCANNED MAIN BODY", fill="black", font=font)
+
+    buf = io.BytesIO()
+    pdf = canvas.Canvas(buf, pagesize=(612, 792))
+    pdf.drawImage(ImageReader(scan), 0, 0, width=612, height=792)
+    pdf.setFont("Helvetica", 9)
+    pdf.drawString(48, 45, "Registry stamp 2026")
+    pdf.showPage()
+
+    pdf.setFont("Helvetica", 11)
+    for line in range(18):
+        pdf.drawString(48, 740 - line * 36,
+                       f"TEXT PAGE CONTROL {line:02d} full text remains searchable")
+    pdf.showPage()
+    pdf.save()
+    return buf.getvalue()
+
+
 def upload(client, name, content, mime="application/octet-stream"):
     return client.post("/api/documents", files={"files": (name, content, mime)})
 
@@ -108,3 +134,23 @@ def test_AC08_broken_and_forbidden_files_do_not_block_others(env):
     c.post(f"/api/documents/{bad['accepted'][0]['id']}/retry")
     process_all(env)
     assert c.get(f"/api/documents/{bad['accepted'][0]['id']}").json()["status"] == "failed"
+
+
+def test_AC02_pdf_scanned_page_gets_ocr_without_rereading_text_pages(env):
+    """AC02: mixed PDF pages use OCR for sparse image text and retain strong text layers."""
+    c = env["client"]
+    original = make_mixed_quality_pdf_bytes()
+    doc_id = upload(c, "mixed-pages.pdf", original, "application/pdf").json()["accepted"][0]["id"]
+    process_all(env)
+
+    assert c.get(f"/api/documents/{doc_id}").json()["status"] == "awaiting_review"
+    assert c.post(f"/api/documents/{doc_id}/approve",
+                  json={"category_id": "contracts", "title": "Mixed PDF", "summary": ""}).status_code == 200
+
+    content = c.get(f"/api/documents/{doc_id}/files/content").text
+    assert "SCANNED MAIN BODY" in content
+    assert "TEXT PAGE CONTROL 00" in content
+
+    extraction = c.get(f"/api/documents/{doc_id}/files/extraction").json()
+    assert extraction["data"]["ocr_pages"] == [1]
+    assert c.get(f"/api/documents/{doc_id}/files/original").content == original
