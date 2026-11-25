@@ -127,20 +127,29 @@ async function loadReview(silent) {
   const inWork = docs.filter(d => d.status !== 'archived');
   $('#reviewCount').textContent = inWork.length ? `(${inWork.length})` : '';
   if (!inWork.length) { $('#reviewList').innerHTML = '<div class="card muted">Нет документов в работе.</div>'; return; }
+  const openPreviews = new Set([...document.querySelectorAll('#reviewList details[open]')].map(el => el.dataset.documentId));
   $('#reviewList').innerHTML = `<div class="card"><table><tr><th></th><th>Файл</th><th>Тип</th><th>Предлагаемая папка</th><th>Статус</th><th>Действие</th></tr>${
     inWork.map(d => {
       const s = d.suggestion || {};
       const opts = CATS.map(c => `<option value="${c.id}" ${s.category_id===c.id?'selected':''}>${c.name_ru}</option>`).join('');
       const canApprove = d.status === 'awaiting_review';
-      return `<tr><td>${canApprove?`<input type="checkbox" data-id="${d.id}">`:''}</td>
-        <td><details><summary><b>${esc(d.original_name)}</b> <span class="muted">${Math.round(d.size/1024)} КБ</span></summary>
-          <div class="muted">Движок: ${esc(d.engine||'—')} · LLM: ${esc(d.llm_model||d.llm_mode)} ${d.last_error?`<div class="err">${esc(d.last_error)}</div>`:''}</div>
+      const fileLabel = `<b>${esc(d.original_name)}</b> <span class="muted">${Math.round(d.size/1024)} КБ</span>`;
+      const description = s.summary || d.summary;
+      const hasDetails = d.preview?.trim() || d.last_error || d.warnings?.length ||
+        description || s.keywords?.length || s.evidence_excerpt;
+      const fileCell = hasDetails ? `<details data-document-id="${escAttr(d.id)}" ${openPreviews.has(d.id) ? 'open' : ''}>
+          <summary>${fileLabel}</summary>
+          ${d.engine ? `<div class="muted">Движок: ${esc(d.engine)}</div>` : ''}
+          ${d.llm_model ? `<div class="muted">LLM: ${esc(d.llm_model)}</div>` : ''}
+          ${d.last_error ? `<div class="err">${esc(d.last_error)}</div>` : ''}
           ${(d.warnings||[]).map(w=>`<div class="warn">⚠ ${esc(w)}</div>`).join('')}
-          <div class="muted">Описание:</div><div>${esc(s.summary||d.summary||'—')}</div>
-          <div class="muted">Тип: ${esc(s.document_type||'—')} · Ключевые слова: ${esc((s.keywords||[]).join(', ')||'—')}</div>
-          ${s.evidence_excerpt?`<div class="muted">Цитата: «${esc(s.evidence_excerpt)}»</div>`:''}
-          <div class="muted">Извлечённый текст:</div><pre class="preview">${esc(d.preview||'(пока нет)')}</pre>
-        </details></td>
+          ${description ? `<div class="muted">Описание:</div><div>${esc(description)}</div>` : ''}
+          ${s.keywords?.length ? `<div class="muted">Ключевые слова: ${esc(s.keywords.join(', '))}</div>` : ''}
+          ${s.evidence_excerpt ? `<div class="muted">Цитата: «${esc(s.evidence_excerpt)}»</div>` : ''}
+          ${d.preview?.trim() ? `<div class="muted">Извлечённый текст:</div><pre class="preview">${esc(d.preview)}</pre>` : ''}
+        </details>` : fileLabel;
+      return `<tr><td>${canApprove?`<input type="checkbox" data-id="${d.id}">`:''}</td>
+        <td>${fileCell}</td>
         <td>${esc(s.document_type||'—')}</td>
         <td>${canApprove?`<select data-cat="${d.id}">${opts}</select>
           <br><input type="text" data-title="${d.id}" value="${escAttr(s.title||'')}" placeholder="Название" style="margin-top:4px;width:180px">`
