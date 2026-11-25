@@ -5,9 +5,12 @@ import hashlib
 import json
 import logging
 import os
+import subprocess
+import sys
+from threading import Lock
 import time
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -195,11 +198,11 @@ def retry(doc_id: str):
     return {"id": doc_id, "status": "queued"}
 
 
+PDF_TABLE_LOCK = Lock()
 FILE_KINDS = {"original", "content", "extraction", "metadata"}
 
 
-@app.get("/api/documents/{doc_id}/files/{kind}")
-def download_file(doc_id: str, kind: str):
+def document_file_path(doc_id: str, kind: str):
     s = S()
     if kind not in FILE_KINDS:
         raise HTTPException(400, "kind: original|content|extraction|metadata")
@@ -224,7 +227,37 @@ def download_file(doc_id: str, kind: str):
         path = safe_join(s.inbox_dir, d["id"], names[kind])
     if not os.path.exists(path):
         raise HTTPException(404, "файл ещё не готов")
-    return FileResponse(path)
+    return path
+
+
+@app.get("/api/documents/{doc_id}/files/{kind}")
+def download_file(doc_id: str, kind: str):
+    return FileResponse(document_file_path(doc_id, kind))
+
+
+@app.get("/api/documents/{doc_id}/tables")
+def pdf_page_tables(doc_id: str, page: int = Query(ge=1)):
+    path = document_file_path(doc_id, "original")
+    if not path.lower().endswith(".pdf"):
+        raise HTTPException(415, "Извлечение таблиц доступно для PDF")
+    if not PDF_TABLE_LOCK.acquire(blocking=False):
+        raise HTTPException(429, "Другая страница уже обрабатывается. Повторите позже.")
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "app.pdf_tables", path, str(page)],
+            cwd=os.path.dirname(os.path.dirname(STATIC_DIR)),
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=25, check=True,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(504, "Не удалось извлечь таблицы за 25 секунд") from exc
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise HTTPException(422, "Не удалось извлечь таблицы из этой страницы") from exc
+    finally:
+        PDF_TABLE_LOCK.release()
+    payload = json.loads(result.stdout)
+    if page > payload["page_count"]:
+        raise HTTPException(422, f"В PDF только {payload['page_count']} стр.")
+    return {"page": page, **payload}
 
 
 @app.get("/api/index.md", response_class=PlainTextResponse)
