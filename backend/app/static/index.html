@@ -170,7 +170,7 @@ async function loadArchive() {
   $('#archiveList').innerHTML = docs.length ? `<div class="card"><table><tr><th>Название</th><th>Папка</th><th>Файлы</th></tr>${
     docs.map(d => `<tr><td><b>${esc(d.title||d.original_name)}</b><div class="muted">${esc(d.summary||'')}</div><div class="muted">${esc(d.original_name)}</div></td>
       <td>${esc(catName(d.approved_category))}</td>
-      <td><a href="/api/documents/${d.id}/files/original">оригинал</a> · <a href="/api/documents/${d.id}/files/content">md</a> · <a href="/api/documents/${d.id}/files/metadata">meta</a></td></tr>`).join('')}</table></div>'
+      <td><a href="/api/documents/${d.id}/files/original">оригинал</a> · <a href="/api/documents/${d.id}/files/content">md</a> · <a href="/api/documents/${d.id}/files/metadata">meta</a></td></tr>`).join('')}</table></div>`
     : '<div class="card muted">Архив пуст.</div>';
 }
 function esc(s) { return String(s??'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }

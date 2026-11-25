@@ -1,9 +1,20 @@
 #!/bin/bash
-# Smoke: health -> upload -> review -> approve -> archive -> persistence (AC01, AC05-AC07).
+# Smoke: clean (AC01) or kept-data run: health -> upload -> review -> approve
+# -> archive -> persistence (AC05-AC07).
+# By default RESETS the local volume (clean-room check). Use --keep-data to skip.
 set -euo pipefail
+KEEP=""
+[ "${1:-}" = "--keep-data" ] && KEEP=1
 BASE="${BASE:-http://localhost:8080}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+
+if [ -z "$KEEP" ]; then
+  echo "== clean-room reset (docker compose down -v, up --build) =="
+  docker compose down -v >/dev/null 2>&1 || true
+  docker compose up -d --build >/dev/null
+  sleep 10
+fi
 
 echo "== health =="
 curl -sf "$BASE/healthz"; echo
