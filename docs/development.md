@@ -27,3 +27,14 @@ DATA_DIR=/tmp/aiarch-data pytest tests/ -x -q
 
 ## Checkpoint для следующей сессии
 См. конец README.md («Состояние») — что работает, что следующим.
+
+## Изоляция проверок
+
+`scripts/smoke.sh` использует `compose.smoke.yaml` поверх основного Compose:
+оба сервиса принудительно работают в ручном режиме без ключа и разрешения
+внешней LLM. `BASE` допускается только равным `http://localhost:$TEST_PORT`;
+переадресация smoke на рабочий API отклоняется до запуска Docker.
+Для браузерной проверки оставьте контур через `scripts/smoke.sh --keep-data`,
+затем выполните `BASE_URL=http://127.0.0.1:18080 .venv/bin/python -m pytest tests/test_e2e.py -q`.
+После проверки удалите только тестовый контур:
+`docker compose -f compose.yaml -f compose.smoke.yaml -p aiarch-test down -v`.
