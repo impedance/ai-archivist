@@ -79,7 +79,7 @@ def preflight(settings: Any) -> tuple[str | None, list[str]]:
 
 
 def codiv_decision(client: Any, key: str, model: str, text: str,
-                   categories: list[dict[str, str]]) -> tuple[str, float]:
+                   categories: list[dict[str, str]]) -> tuple[str, float, str]:
     criteria = {c["id"]: c["description"] for c in categories}
     response = client.post(
         CODIV_URL,
@@ -97,8 +97,9 @@ def codiv_decision(client: Any, key: str, model: str, text: str,
         },
     )
     response.raise_for_status()
-    answer = response.json()["answers"]["folder"]
-    return str(answer["choice"]), float(answer["confidence"])
+    payload = response.json()
+    answer = payload["answers"]["folder"]
+    return str(answer["choice"]), float(answer["confidence"]), str(payload.get("model", model))
 
 
 def run_benchmark(settings: Any, categories: list[dict[str, str]], codiv_key: str) -> dict[str, Any]:
@@ -125,10 +126,9 @@ def run_benchmark(settings: Any, categories: list[dict[str, str]], codiv_key: st
                         confidence = None  # The current generation API exposes no calibrated confidence.
                         reported_model = actual_model or settings.llm_model
                     else:
-                        choice, confidence = codiv_decision(
+                        choice, confidence, reported_model = codiv_decision(
                             client, codiv_key, model, doc["text"], categories
                         )
-                        reported_model = model
                     error_name = None
                 except Exception as exc:  # record a failed observation without response bodies or credentials
                     choice, confidence, reported_model = None, None, model
