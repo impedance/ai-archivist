@@ -54,5 +54,6 @@ scripts/smoke.sh
 - [x] Walking skeleton: Compose (app+worker), загрузка batch, SQLite-очередь, статусы в UI, persistence после restart (проверено smoke).
 - [x] Реальная конвертация DOCX/XLSX/PDF-текст/скан-PDF/PNG/DOC/XLS + preview + retry (pytest: AC05/AC06/AC08/AC10).
 - [x] Классификатор: manual (дефолт) / api (OpenAI-compatible, free-only) / stub (тесты). AC04: без ключа — NOT RUN (честная ручная ветка, без имитации).
-- [x] Архив: 4 артефакта, идемпотентный approve, INDEX.md/index.json/AGENTS.md, rebuild-index, read-only доступ агента (AC09 — по index.json; E2E-скрипт агента — следующий checkpoint).
-- [ ] Следующий checkpoint: Playwright E2E (upload→review→approve→archive→download), AC04 с реальным ключом при наличии, передача bundle (AC11), замер длительности/числа действий на демо-наборе.
+- [x] Архив: 4 артефакта, идемпотентный approve, INDEX.md/index.json/AGENTS.md, rebuild-index, read-only доступ агента (AC09 — по index.json; E2E-агент — следующий checkpoint).
+- [x] Безопасность пилота (v0.2 checkpoint, issue #1): `scripts/smoke.sh` по умолчанию работает в изолированном проекте с уникальным именем `aiarch-test-*` (отдельный volume + порт 18080), live-volume `ai-archivist_aiarch-data` до/после сверяется по хешам и остаётся нетронутым; загрузка только из `fixtures/`.
+- [ ] Следующий checkpoint: Playwright E2E против изолированного проекта, AC04 с реальным ключом при наличии, передача bundle (AC11), замер длительности/числа действий на демо-наборе.
