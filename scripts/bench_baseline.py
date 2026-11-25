@@ -95,8 +95,9 @@ def main():
     rep = {
         "engine": "ACTUAL v0.1 Extractor (pypdf/Tesseract/python-docx/openpyxl/Pillow)",
         "host": {
-            "cpu_threads_capped": 4,
-            "peak_rss_mb": peak_mb(),
+            "omp_thread_limit": os.environ.get("OMP_THREAD_LIMIT"),
+            "openblas_num_threads": os.environ.get("OPENBLAS_NUM_THREADS"),
+            "max_individual_rss_high_water_mb": peak_mb(),
         },
         "runs_per_doc": 3,
         "documents": docs,

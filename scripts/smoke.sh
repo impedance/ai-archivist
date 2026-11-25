@@ -2,8 +2,8 @@
 # Smoke: isolated test project (AC01, AC05-AC07).
 #
 # Isolation contract (v0.2 safety checkpoint, issue #1):
-#   - DEFAULT run uses an independent Compose project (aiarch-test),
-#     its own volume (aiarch-test_aiarch-data) and its own port (18080).
+#   - DEFAULT run uses an independent Compose project (aiarch-test-<random>),
+#     its own volume and its own port (18080).
 #   - It NEVER touches the live project/volume (ai-archivist_aiarch-data).
 #   - Live archive+inbox fingerprint is taken BEFORE and AFTER; any
 #     change aborts with FAIL (volatile /state excluded: heartbeat/WAL).
@@ -15,18 +15,36 @@
 #   scripts/smoke.sh --keep-data  # leave test stack up for debugging
 set -euo pipefail
 
-TEST_PROJECT="${TEST_PROJECT:-aiarch-test}"
+if [ -n "${TEST_PROJECT:-}" ]; then
+  echo "REFUSAL: TEST_PROJECT is allocated by smoke" >&2
+  exit 1
+fi
+TEST_PROJECT="aiarch-test-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
 TEST_PORT="${TEST_PORT:-18080}"
 LIVE_PROJECT="ai-archivist"
 LIVE_VOL="ai-archivist_aiarch-data"
-EXPECTED_BASE="http://localhost:${TEST_PORT}"
+EXPECTED_BASE="http://127.0.0.1:${TEST_PORT}"
+export NO_PROXY="127.0.0.1,localhost" no_proxy="127.0.0.1,localhost"
 if [ "${BASE:-$EXPECTED_BASE}" != "$EXPECTED_BASE" ]; then
   echo "REFUSAL: BASE must equal the isolated test URL ($EXPECTED_BASE)" >&2
   exit 1
 fi
 BASE="$EXPECTED_BASE"
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+STARTED=0
+KEEP=0
+cleanup() {
+  local status=$?
+  if [ "$STARTED" = 1 ] && [ "$KEEP" = 0 ]; then
+    docker compose -f compose.yaml -f compose.smoke.yaml -p "$TEST_PROJECT" down -v >&2 || status=1
+  fi
+  rm -rf "$TMP"
+  exit "$status"
+}
+trap cleanup EXIT
+# Use a single known local daemon for inspection, lifecycle and cleanup.
+unset DOCKER_CONTEXT
+export DOCKER_HOST=unix:///var/run/docker.sock
 
 if [ "$TEST_PROJECT" = "$LIVE_PROJECT" ]; then
   echo "REFUSAL: TEST_PROJECT must not be the live project ($LIVE_PROJECT)" >&2
@@ -48,16 +66,28 @@ if [ "$TEST_VOL" = "$LIVE_VOL" ]; then
 fi
 
 fingerprint_live() {
-  docker run --rm -v "$LIVE_VOL:/live:ro" alpine \
-    sh -c 'find /live/archive /live/inbox -type f -exec sha256sum {} + 2>/dev/null | sort' \
-    > "$1" 2>/dev/null || echo "NO_LIVE_VOLUME" > "$1"
+  local existing
+  existing="$(docker volume ls -q --filter "name=^${LIVE_VOL}$")"
+  if [ -z "$existing" ]; then
+    echo "LIVE_VOLUME_ABSENT" > "$1"
+    return
+  fi
+  docker volume inspect "$LIVE_VOL" >/dev/null
+  docker run --rm --mount "type=volume,src=$LIVE_VOL,dst=/live,readonly" alpine \
+    sh -ec 'find /live/archive /live/inbox -type f -exec sha256sum {} + > /tmp/hashes; sort /tmp/hashes' > "$1"
 }
 
 echo "== live fingerprint (before) =="
 fingerprint_live "$TMP/live_before.txt"
 wc -l < "$TMP/live_before.txt"
 
+# Do not claim an existing project or volume, even in the unlikely event of a collision.
+EXISTING_CONTAINERS="$(docker ps -aq --filter "label=com.docker.compose.project=$TEST_PROJECT")"
+[ -z "$EXISTING_CONTAINERS" ] || { echo "REFUSAL: project exists" >&2; exit 1; }
+EXISTING_VOLUMES="$(docker volume ls -q --filter "name=^${TEST_VOL}$")"
+[ -z "$EXISTING_VOLUMES" ] || { echo "REFUSAL: volume exists" >&2; exit 1; }
 echo "== test stack up (project=$TEST_PROJECT, port=$TEST_PORT) =="
+STARTED=1
 APP_PORT="$TEST_PORT" docker compose -f compose.yaml -f compose.smoke.yaml -p "$TEST_PROJECT" up -d --build >/dev/null
 echo "== verify mounted volume is the test one =="
 MOUNTED="$(docker inspect "$TEST_PROJECT-app-1" --format '{{range .Mounts}}{{.Name}} {{end}}')"
@@ -101,7 +131,11 @@ echo "== index contains doc =="
 curl -sf "$BASE/api/index.json" | python3 -c "import json,sys;idx=json.load(sys.stdin);assert any(e['id']=='$ID' and e['category']=='finance' for e in idx), 'not in index';print('index OK:',len(idx),'entries')"
 
 echo "== download content =="
-curl -sf "$BASE/api/documents/$ID/files/content" | head -c 300; echo
+curl -sf "$BASE/api/documents/$ID/files/content" > "$TMP/content.md"
+head -c 300 "$TMP/content.md"; echo
+curl -sf "$BASE/api/documents/$ID/files/original" > "$TMP/original"
+cmp fixtures/contract.docx "$TMP/original"
+echo "original bytes unchanged: OK"
 
 echo "== restart persistence (test project only) =="
 docker compose -f compose.yaml -f compose.smoke.yaml -p "$TEST_PROJECT" restart app worker >/dev/null
@@ -119,9 +153,9 @@ fi
 echo "live archive untouched: OK ($(wc -l < "$TMP/live_after.txt") files, identical hash list)"
 
 if [ "${1:-}" = "--keep-data" ]; then
+  KEEP=1
   echo "SMOKE PASS (test stack left up: $TEST_PROJECT on :$TEST_PORT)"
 else
   echo "== cleanup test project only =="
-  docker compose -f compose.yaml -f compose.smoke.yaml -p "$TEST_PROJECT" down -v >/dev/null
-  echo "SMOKE PASS"
+  echo "SMOKE PASS (cleanup on exit)"
 fi
