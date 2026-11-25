@@ -2,6 +2,8 @@
 import os
 import subprocess
 
+import pytest
+
 
 def test_smoke_refuses_foreign_api_before_docker(tmp_path):
     # Given a live API override and a Docker sentinel, when smoke starts,
@@ -25,6 +27,12 @@ def test_smoke_compose_disables_external_llm():
     # Given external LLM settings, when the smoke contour is resolved,
     # then neither service receives permission or credentials.
     import json
+    try:
+        compose = subprocess.run(["docker", "compose", "version"], capture_output=True)
+    except FileNotFoundError:
+        pytest.skip("Docker CLI is not installed")
+    if compose.returncode:
+        pytest.skip("Docker Compose is unavailable")
     result = subprocess.run(
         ["docker", "compose", "-f", "compose.yaml", "-f", "compose.smoke.yaml",
          "config", "--format", "json"], capture_output=True, text=True,
