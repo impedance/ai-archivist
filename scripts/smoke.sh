@@ -9,8 +9,9 @@ echo "== health =="
 curl -sf "$BASE/healthz"; echo
 
 echo "== upload =="
-python3 scripts/make_fixtures.py >/dev/null 2>&1 || true
-ls fixtures/
+for f in fixtures/contract.docx fixtures/act_scan.png; do
+  [ -f "$f" ] || { echo "missing $f — run: .venv/bin/python scripts/make_fixtures.py"; exit 1; }
+done
 UPLOAD_OUT="$TMP/upload.json"
 curl -sf -F "files=@fixtures/contract.docx" -F "files=@fixtures/act_scan.png" "$BASE/api/documents" -o "$UPLOAD_OUT"
 cat "$UPLOAD_OUT"; echo
