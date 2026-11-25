@@ -119,7 +119,17 @@ async function upload(files) {
   } catch (e) { log.innerHTML = `<div class="card err">Ошибка загрузки: ${e.message}</div>` + log.innerHTML; }
 }
 function catName(id) { const c = CATS.find(x => x.id === id); return c ? c.name_ru : id; }
-function stBadge(s) { return `<span class="status st-${s}">${s}</span>`; }
+function stBadge(status) {
+  const labels = {
+    queued: 'В очереди',
+    extracting: 'Извлекается текст',
+    classifying: 'Предлагается папка',
+    awaiting_review: 'На согласовании',
+    archiving: 'Архивируется',
+    failed: 'Ошибка',
+  };
+  return `<span class="status st-${escAttr(status)}">${esc(labels[status] || status)}</span>`;
+}
 async function loadReview(silent) {
   let docs;
   try { docs = (await api('/api/documents')).documents; }

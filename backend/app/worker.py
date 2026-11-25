@@ -37,10 +37,13 @@ def process_one(conn, settings, doc: dict) -> None:
     src = os.path.join(inbox, originals[0])
     ext = os.path.splitext(doc["original_name"])[1].lower()
 
-    dbmod.set_fields(conn, doc_id, status="classifying",
+    dbmod.set_fields(conn, doc_id, status="extracting",
                      lease_until=time.time() + 600)
+    extraction_started = time.perf_counter()
     extractor = Extractor(ocr_langs=settings.ocr_langs)
     res = extractor.extract(src, ext)
+    log.info("doc=%s extraction status=%s engine=%s elapsed_s=%.3f",
+             doc_id, res.status, res.engine, time.perf_counter() - extraction_started)
 
     with open(os.path.join(inbox, "content.md"), "w", encoding="utf-8") as f:
         f.write(res.markdown)
@@ -61,8 +64,12 @@ def process_one(conn, settings, doc: dict) -> None:
                      engine=res.engine,
                      warnings=json.dumps(res.warnings, ensure_ascii=False))
     categories = settings.categories()
+    if settings.llm_mode == "api" and settings.allow_external_llm and settings.llm_api_key:
+        dbmod.set_fields(conn, doc_id, status="classifying")
+    classification_started = time.perf_counter()
     suggestion, cls_warnings, provider, model_name, llm_error = classify(
         res.markdown, settings, categories)
+    classification_elapsed = time.perf_counter() - classification_started
     all_warnings = res.warnings + cls_warnings
     if llm_error:
         all_warnings = all_warnings + [f"LLM недоступна ({llm_error}) — заполните вручную"]
@@ -72,8 +79,8 @@ def process_one(conn, settings, doc: dict) -> None:
         warnings=json.dumps(all_warnings, ensure_ascii=False),
         llm_provider=provider, llm_model=model_name,
         last_error=llm_error)
-    log.info("doc=%s awaiting_review engine=%s llm=%s",
-             doc_id, res.engine, provider or "manual")
+    log.info("doc=%s awaiting_review engine=%s llm=%s classification_elapsed_s=%.3f",
+             doc_id, res.engine, provider or "manual", classification_elapsed)
 
 
 def heartbeat(settings) -> None:

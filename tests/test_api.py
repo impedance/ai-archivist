@@ -108,3 +108,24 @@ def test_AC08_broken_and_forbidden_files_do_not_block_others(env):
     c.post(f"/api/documents/{bad['accepted'][0]['id']}/retry")
     process_all(env)
     assert c.get(f"/api/documents/{bad['accepted'][0]['id']}").json()["status"] == "failed"
+
+
+def test_document_reports_extraction_while_text_is_being_read(env, monkeypatch):
+    """The API reports text extraction before the manual review step."""
+    from app.extractor import Extractor
+
+    client = env["client"]
+    response = upload(client, "sample.docx", make_docx_bytes())
+    assert response.status_code == 202
+    path = f"/api/documents/{response.json()['accepted'][0]['id']}"
+    extract = Extractor.extract
+    observed = []
+
+    def observe_extraction(self, *args):
+        observed.append(client.get(path).json()["status"])
+        return extract(self, *args)
+
+    monkeypatch.setattr(Extractor, "extract", observe_extraction)
+    process_all(env)
+    assert observed == ["extracting"]
+    assert client.get(path).json()["status"] == "awaiting_review"
