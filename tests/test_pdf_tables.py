@@ -1,13 +1,14 @@
-"""Issue #1: extract a selected PDF page's table without changing the archive."""
+"""RFC AC03 (PDF table subset): keep selected cells and original bytes."""
 import io
+import time
 
 from reportlab.lib.colors import black
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle
 
-from test_api import process_all, upload
+from test_api import upload
 
 
-def test_selected_pdf_page_keeps_value_in_its_column(env):
+def test_selected_pdf_page_keeps_value_in_its_column(env, start_worker):
     document = io.BytesIO()
     table = Table([["System", "Power (kW)", "Flow (m3/h)"],
                    ["A-101", "2.10", "1100"], ["A-102", "1.50", "700"]])
@@ -18,7 +19,15 @@ def test_selected_pdf_page_keeps_value_in_its_column(env):
     uploaded = upload(client, "equipment.pdf", document.getvalue())
     assert uploaded.status_code == 202
     path = f"/api/documents/{uploaded.json()['accepted'][0]['id']}"
-    process_all(env)
+    with start_worker() as worker:
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            assert worker.poll() is None, "worker stopped before review"
+            status = client.get(path).json()["status"]
+            if status in {"awaiting_review", "failed"}:
+                break
+            time.sleep(0.05)
+        assert status == "awaiting_review"
     response = client.get(f"{path}/tables?page=1")
     assert response.status_code == 200
     assert response.json()["tables"] == [

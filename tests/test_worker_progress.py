@@ -1,8 +1,5 @@
 """RFC AC02: track a multi-page PDF through the public document API."""
 import io
-from pathlib import Path
-import subprocess
-import sys
 import time
 
 from reportlab.pdfgen import canvas
@@ -10,8 +7,7 @@ from reportlab.pdfgen import canvas
 from test_api import upload
 
 
-def test_pdf_processing_reports_extraction_before_review(env, monkeypatch):
-    monkeypatch.setenv("LLM_MODE", "manual")
+def test_pdf_processing_reports_extraction_before_review(env, start_worker):
     pdf = io.BytesIO()
     fixture = canvas.Canvas(pdf, pagesize=(595, 842))
     for page in range(30):
@@ -26,11 +22,7 @@ def test_pdf_processing_reports_extraction_before_review(env, monkeypatch):
     path = f"/api/documents/{response.json()['accepted'][0]['id']}"
     assert client.get(path).json()["status"] == "queued"
 
-    worker = subprocess.Popen(
-        [sys.executable, "-m", "app.worker"],
-        cwd=Path(__file__).resolve().parents[1] / "backend",
-    )
-    try:
+    with start_worker() as worker:
         seen = set()
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
@@ -43,6 +35,3 @@ def test_pdf_processing_reports_extraction_before_review(env, monkeypatch):
         assert status == "awaiting_review"
         assert "extracting" in seen
         assert "classifying" not in seen
-    finally:
-        worker.terminate()
-        worker.wait(timeout=5)

@@ -1,4 +1,7 @@
+from contextlib import contextmanager
 import os
+from pathlib import Path
+import subprocess
 import sys
 
 import pytest
@@ -20,3 +23,22 @@ def env(tmp_path, monkeypatch):
     settings = main.S()
     yield {"settings": settings, "main": main, "worker": worker,
            "client": TestClient(main.app), "data": data}
+
+@pytest.fixture()
+def start_worker(env, monkeypatch):
+    """Start a separate worker against the fixture's isolated data directory."""
+    monkeypatch.setenv("LLM_MODE", "manual")
+
+    @contextmanager
+    def start():
+        worker = subprocess.Popen(
+            [sys.executable, "-m", "app.worker"],
+            cwd=Path(__file__).resolve().parents[1] / "backend",
+        )
+        try:
+            yield worker
+        finally:
+            worker.terminate()
+            worker.wait(timeout=5)
+
+    return start
