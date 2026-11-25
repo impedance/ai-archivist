@@ -44,7 +44,7 @@ parentheses — host load causes variance, no extrapolation):
 | act_scan.pdf | 2.317 (1.615) | partial (OCR warning, honest) | same — OK |
 | act_scan.jpg (runtime-generated from PNG, q90) | 0.559 (0.604) | partial, controls OK | JPEG path works |
 
-- Peak RSS (process + pdf2image children): 115.5 MB. No OOM/swap incident
+- Maximum of the separate process and child RSS high-water marks: 115.5 MB. This does not measure their combined peak; total peak RAM is unknown. No OOM/swap incident
   from the experiment itself.
 - Legacy DOC/XLS (in isolated container, LibreOffice headless):
   `contract.doc → awaiting_review/success (libreoffice+python-docx)`,
@@ -71,7 +71,7 @@ manual/api classifier, reversible — nothing was integrated).
 |---|---|---|
 | AC01 clean compose up | PASS (isolated) | `scripts/smoke.sh` on `aiarch-test :18080`, health OK, page opens (e2e title check) |
 | AC02 batch incl. DOC/XLS/PDF/scan/PNG/JPEG | PARTIAL (honest) | all processed, controls OK; scans = `partial` by design; JPEG checked at runtime (OK); DOC/XLS only in image (LibreOffice), not local venv |
-| AC03 RU text/table/scan, SHA unchanged | PASS | controls in §3; dedup rejection observed; live fingerprint unchanged |
+| AC03 RU text/table/scan, SHA unchanged | PARTIAL | controls in §3; original upload-to-archive SHA was not measured in this baseline |
 | AC04 real free API | NOT RUN | no key in `.env`, `LLM_MODE=manual`; mocked adapter tests pass but are labeled mocked (no proof claim) |
 | AC05 / AC06 / AC07 | PASS | smoke approve→finance/4-artifacts/index; idempotent re-approve; restart persistence; `/api/rebuild-index → ok` (2 entries) |
 | AC08 errors | PARTIAL | broken PDF → `failed` w/ reason, `.exe` rejected at upload, neighbors proceed (PASS); mocked 429 → manual fallback (PASS, `tests/test_llm_adapter.py`); real 429 NOT RUN |
@@ -96,3 +96,13 @@ Per the issue contract, stopping at a verified checkpoint:
    weights (Indra, OCRia-nano-1) and an Ollama ≥0.35 upgrade decision (Tev1);
    re-benchmark only on a calmer host with real docs.
 4. **AC11**: needs a clean independent Docker environment.
+
+## Follow-up isolation check (2026-11-25)
+
+A separately created disposable volume contained a synthetic original and
+`INDEX.md`. SHA-256 of both files matched before and after a complete smoke
+run in the independent `aiarch-test-d8b2f63feb6acd8d` project. Both disposable
+volumes were removed afterwards. This checks protection of an independent
+volume; it does not simulate every possible live Compose configuration.
+The smoke also downloaded the archived synthetic DOCX and compared its bytes
+with the uploaded fixture successfully.
