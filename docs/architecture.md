@@ -6,7 +6,7 @@ Browser → FastAPI (`app`) → SQLite (статусы/метаданные) + `
 ## Отклонения от RFC (обратимые, зафиксированы)
 1. **Extractor без Docling в v0.1.** Причина: размер образа/сборка Docling (torch, веса) против цели «быстрый рабочий продукт». Реализован интерфейс `Extractor` (`backend/app/extractor.py`): pypdf (PDF-текст) → `pdf2image`+Tesseract (сканы, `rus+eng`), python-docx (DOCX incl. таблицы), openpyxl (XLSX), Pillow+Tesseract (PNG/JPEG), LibreOffice headless (DOC/XLS → конвертация, исходник неизменен). Замена на Docling — за тем же интерфейсом, когда будет измеримая необходимость.
 2. **Frontend без сборки.** Причина: скорость walking skeleton. Вместо React/TS/shadcn — одна статическая страница (`backend/app/static/index.html`, ванильный JS, русский UI), отдаётся FastAPI с того же origin. Три состояния (Загрузка / На согласовании / Архив) реализованы. Переход на React — обратим.
-3. **GitHub Issues недоступны** (репозиторий не provisioned, создавать публичный репозиторий без разрешения запрещено RFC §8). Состояние — локальный git; checkpoint для следующей сессии — раздел 6 `docs/development.md`.
+3. **Трекинг — GitHub Issues** (`impedance/ai-archivist`; контракт задачи — тело issue, checkpoint — комментарий в issue + draft PR без self-merge). Локальный git — только транспорт веток; checkpoint для следующей сессии — раздел 6 `docs/development.md` + issue.
 
 ## Данные
 SQLite: `documents(uuid, batch_id, original_name, mime, sha256, size, created_at, updated_at, status, extraction_status, warnings(json), engine, llm_provider, llm_model, suggestion(json), approved_category, title, summary, rel paths, last_error)`. SHA-256 одинаковых байтов = индикатор дубликата (повторная загрузка ссылается на существующий документ, копии не создаются).

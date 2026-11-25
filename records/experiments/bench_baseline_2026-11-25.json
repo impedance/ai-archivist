@@ -1,0 +1,112 @@
+{
+  "engine": "ACTUAL v0.1 Extractor (pypdf/Tesseract/python-docx/openpyxl/Pillow)",
+  "host": {
+    "cpu_threads_capped": 4,
+    "peak_rss_mb": 115.5
+  },
+  "runs_per_doc": 3,
+  "documents": [
+    {
+      "file": "contract.docx",
+      "cold_s": 0.119,
+      "warm_s": [
+        0.021,
+        0.022
+      ],
+      "median_s": 0.022,
+      "statuses": [
+        "success",
+        "success",
+        "success"
+      ],
+      "markdown_chars": 258,
+      "controls_missing": [],
+      "controls_ok": true
+    },
+    {
+      "file": "spec.xlsx",
+      "cold_s": 0.142,
+      "warm_s": [
+        0.007,
+        0.007
+      ],
+      "median_s": 0.007,
+      "statuses": [
+        "success",
+        "success",
+        "success"
+      ],
+      "markdown_chars": 211,
+      "controls_missing": [],
+      "controls_ok": true
+    },
+    {
+      "file": "contract_text.pdf",
+      "cold_s": 0.081,
+      "warm_s": [
+        0.007,
+        0.004
+      ],
+      "median_s": 0.007,
+      "statuses": [
+        "success",
+        "success",
+        "success"
+      ],
+      "markdown_chars": 165,
+      "controls_missing": [],
+      "controls_ok": true
+    },
+    {
+      "file": "act_scan.png",
+      "cold_s": 0.675,
+      "warm_s": [
+        0.68,
+        0.953
+      ],
+      "median_s": 0.68,
+      "statuses": [
+        "partial",
+        "partial",
+        "partial"
+      ],
+      "markdown_chars": 93,
+      "controls_missing": [],
+      "controls_ok": true
+    },
+    {
+      "file": "act_scan.pdf",
+      "cold_s": 2.63,
+      "warm_s": [
+        2.317,
+        2.067
+      ],
+      "median_s": 2.317,
+      "statuses": [
+        "partial",
+        "partial",
+        "partial"
+      ],
+      "markdown_chars": 115,
+      "controls_missing": [],
+      "controls_ok": true
+    },
+    {
+      "file": "act_scan.jpg (generated from PNG)",
+      "cold_s": 0.584,
+      "warm_s": [
+        0.559,
+        0.526
+      ],
+      "median_s": 0.559,
+      "statuses": [
+        "partial",
+        "partial",
+        "partial"
+      ],
+      "markdown_chars": 93,
+      "controls_missing": [],
+      "controls_ok": true
+    }
+  ]
+}
