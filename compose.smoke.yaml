@@ -1,0 +1,12 @@
+# Test contour only: never inherit live external-transfer permission or key.
+services:
+  app:
+    environment:
+      LLM_MODE: manual
+      ALLOW_EXTERNAL_LLM: "false"
+      LLM_API_KEY: ""
+  worker:
+    environment:
+      LLM_MODE: manual
+      ALLOW_EXTERNAL_LLM: "false"
+      LLM_API_KEY: ""

@@ -19,7 +19,12 @@ TEST_PROJECT="${TEST_PROJECT:-aiarch-test}"
 TEST_PORT="${TEST_PORT:-18080}"
 LIVE_PROJECT="ai-archivist"
 LIVE_VOL="ai-archivist_aiarch-data"
-BASE="${BASE:-http://localhost:${TEST_PORT}}"
+EXPECTED_BASE="http://localhost:${TEST_PORT}"
+if [ "${BASE:-$EXPECTED_BASE}" != "$EXPECTED_BASE" ]; then
+  echo "REFUSAL: BASE must equal the isolated test URL ($EXPECTED_BASE)" >&2
+  exit 1
+fi
+BASE="$EXPECTED_BASE"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -53,7 +58,7 @@ fingerprint_live "$TMP/live_before.txt"
 wc -l < "$TMP/live_before.txt"
 
 echo "== test stack up (project=$TEST_PROJECT, port=$TEST_PORT) =="
-APP_PORT="$TEST_PORT" docker compose -p "$TEST_PROJECT" up -d --build >/dev/null
+APP_PORT="$TEST_PORT" docker compose -f compose.yaml -f compose.smoke.yaml -p "$TEST_PROJECT" up -d --build >/dev/null
 echo "== verify mounted volume is the test one =="
 MOUNTED="$(docker inspect "$TEST_PROJECT-app-1" --format '{{range .Mounts}}{{.Name}} {{end}}')"
 echo "mounted: $MOUNTED"
@@ -99,7 +104,7 @@ echo "== download content =="
 curl -sf "$BASE/api/documents/$ID/files/content" | head -c 300; echo
 
 echo "== restart persistence (test project only) =="
-docker compose -p "$TEST_PROJECT" restart app worker >/dev/null
+docker compose -f compose.yaml -f compose.smoke.yaml -p "$TEST_PROJECT" restart app worker >/dev/null
 sleep 6
 curl -sf "$BASE/api/documents/$ID" | python3 -c "import json,sys;d=json.load(sys.stdin);assert d['status']=='archived', d['status'];print('persistence OK')"
 curl -sf "$BASE/api/index.json" | python3 -c "import json,sys;assert any(e['id']=='$ID' for e in json.load(sys.stdin));print('index links valid')"
@@ -117,6 +122,6 @@ if [ "${1:-}" = "--keep-data" ]; then
   echo "SMOKE PASS (test stack left up: $TEST_PROJECT on :$TEST_PORT)"
 else
   echo "== cleanup test project only =="
-  docker compose -p "$TEST_PROJECT" down -v >/dev/null
+  docker compose -f compose.yaml -f compose.smoke.yaml -p "$TEST_PROJECT" down -v >/dev/null
   echo "SMOKE PASS"
 fi
