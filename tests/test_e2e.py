@@ -4,6 +4,8 @@ category -> approve -> archive -> download. Requires running stack
 """
 import os
 import re
+import tempfile
+import time
 
 import pytest
 
@@ -18,14 +20,29 @@ def test_upload_review_approve_archive_download():
         pg = b.new_page()
         pg.goto(BASE)
         assert "Архивариус" in pg.title()
-        pg.set_input_files("#fileInput", ["fixtures/contract.docx"])
+        uniq = f"e2e_{int(time.time())}.docx"
+        tmp = os.path.join(tempfile.gettempdir(), uniq)
+        from docx import Document
+        d = Document()
+        d.add_heading(f"Договор E2E {uniq}", level=1)
+        d.add_paragraph(f"Уникальный текст E2E-проверки {time.time()}.")
+        d.save(tmp)
+        pg.set_input_files("#fileInput", [tmp])
         pg.get_by_role("button", name=re.compile(r"На согласовании")).click()
-        pg.wait_for_selector("text=contract.docx", timeout=90000)
-        pg.select_option("select[data-cat]", value="finance")
-        title_box = pg.locator("input[data-title]").first
-        title_box.fill("Договор Smoke E2E")
-        pg.get_by_role("button", name="Подтвердить", exact=True).first.click()
-        pg.wait_for_selector("text=Нет документов в работе", timeout=15000)
+        pg.wait_for_selector(f"text={uniq}", timeout=90000)
+        row = pg.locator("tr", has_text=uniq)
+        row.locator("select[data-cat]").select_option("finance")
+        row.locator("input[data-title]").fill("Договор Smoke E2E")
+        row.get_by_role("button", name="Подтвердить", exact=True).click()
+        import httpx
+        for _ in range(30):
+            docs = httpx.get(f"{BASE}/api/documents").json()["documents"]
+            mine = [d for d in docs if d["original_name"] == uniq]
+            if mine and mine[0]["status"] == "archived":
+                break
+            pg.wait_for_timeout(1000)
+        else:
+            raise AssertionError("doc never archived")
         pg.get_by_role("button", name="Архив", exact=True).click()
         pg.get_by_placeholder("Поиск").fill("Smoke E2E")
         pg.get_by_role("button", name="Найти").click()
