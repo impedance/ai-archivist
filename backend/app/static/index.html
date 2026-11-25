@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Архивариус</title>
+<style>
+:root { color-scheme: light; --bg:#f6f7f9; --card:#fff; --line:#e2e5ea; --txt:#1c2333; --muted:#667085; --acc:#1a5fb4; --ok:#1f7a3d; --warn:#9a5b00; --err:#b42318; }
+body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--txt); margin:0; }
+header { background:var(--card); border-bottom:1px solid var(--line); padding:12px 20px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+header h1 { font-size:20px; margin:0; }
+#llmBadge { font-size:13px; padding:4px 10px; border-radius:20px; background:#eef; border:1px solid var(--line); }
+nav { display:flex; gap:8px; }
+nav button { padding:8px 14px; border:1px solid var(--line); background:var(--card); border-radius:8px; cursor:pointer; font-size:14px; }
+nav button.active { background:var(--acc); color:#fff; border-color:var(--acc); }
+main { max-width:1080px; margin:0 auto; padding:20px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:12px; }
+.muted { color:var(--muted); font-size:13px; }
+.status { font-size:12px; padding:3px 9px; border-radius:12px; border:1px solid var(--line); white-space:nowrap; }
+.st-queued,.st-uploaded { background:#eef2ff; } .st-extracting,.st-classifying,.st-archiving { background:#fff7e0; }
+.st-awaiting_review { background:#e8f5e9; } .st-archived { background:#e3f2e3; color:var(--ok); } .st-failed { background:#fdecea; color:var(--err); }
+table { width:100%; border-collapse:collapse; font-size:14px; }
+th,td { text-align:left; padding:8px; border-bottom:1px solid var(--line); vertical-align:top; }
+details summary { cursor:pointer; }
+pre.preview { white-space:pre-wrap; font-size:13px; background:var(--bg); padding:10px; border-radius:8px; max-height:300px; overflow:auto; }
+.warn { color:var(--warn); font-size:13px; } .err { color:var(--err); font-size:13px; }
+#drop { border:2px dashed var(--acc); border-radius:10px; padding:32px; text-align:center; background:var(--card); cursor:pointer; }
+#drop.over { background:#e8f0fe; }
+.row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+select,input[type=text] { padding:6px 8px; border:1px solid var(--line); border-radius:6px; font-size:14px; }
+button.act { padding:7px 12px; border-radius:7px; border:1px solid var(--acc); background:var(--acc); color:#fff; cursor:pointer; font-size:13px; }
+button.ghost { background:#fff; color:var(--acc); }
+button:disabled { opacity:.5; cursor:default; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AI Архивариус</h1>
+  <span id="llmBadge">…</span>
+  <nav>
+    <button data-tab="upload" class="active">Загрузка</button>
+    <button data-tab="review">На согласовании <span id="reviewCount"></span></button>
+    <button data-tab="archive">Архив</button>
+  </nav>
+</header>
+<main>
+  <section id="tab-upload">
+    <div class="card">
+      <div id="drop">Перетащите файлы сюда или кликните для выбора<br>
+        <span class="muted">DOCX, XLSX, PDF, PNG, JPEG, DOC, XLS · до <span id="maxMb"></span> МБ каждый</span></div>
+      <input type="file" id="fileInput" multiple hidden>
+      <div class="muted" style="margin-top:8px">Прогресс виден отдельно по каждому документу на вкладке «На согласовании».</div>
+    </div>
+    <div id="uploadLog"></div>
+  </section>
+  <section id="tab-review" hidden>
+    <div class="card row">
+      <button class="act" id="approveSel">Подтвердить выбранные</button>
+      <span class="muted">Выберите строки галочками после просмотра. Папка обязательна к проверке.</span>
+    </div>
+    <div id="reviewList"></div>
+  </section>
+  <section id="tab-archive" hidden>
+    <div class="card row">
+      <input type="text" id="q" placeholder="Поиск по названию/описанию/ключевым словам">
+      <select id="fcat"><option value="">Все папки</option></select>
+      <button class="act ghost" id="searchBtn">Найти</button>
+      <a href="/api/index.md" target="_blank">INDEX.md</a>
+      <a href="/api/agents.md" target="_blank">AGENTS.md</a>
+    </div>
+    <div id="archiveList"></div>
+  </section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+let CATS = [];
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (!r.ok) { const t = await r.text(); throw new Error(t.slice(0, 300)); }
+  const ct = r.headers.get('content-type') || '';
+  return ct.includes('json') ? r.json() : r.text();
+}
+async function init() {
+  const c = await api('/api/categories');
+  CATS = c.categories;
+  const modes = {manual:'Ручной режим (без LLM)', api:'LLM: API-режим', stub:'STUB-демо (не AI)'};
+  $('#llmBadge').textContent = modes[c.llm_mode] || c.llm_mode;
+  $('#fcat').innerHTML = '<option value="">Все папки</option>' + CATS.map(x => `<option value="${x.id}">${x.name_ru}</option>`).join('');
+  const h = await api('/healthz').catch(() => null);
+  if (h && !h.worker_alive) $('#llmBadge').textContent += ' · worker не виден!';
+  document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.tab));
+  $('#drop').onclick = () => $('#fileInput').click();
+  $('#fileInput').onchange = e => upload(e.target.files);
+  ['dragover','dragenter'].forEach(ev => $('#drop').addEventListener(ev, e => {e.preventDefault(); $('#drop').classList.add('over');}));
+  ['dragleave','drop'].forEach(ev => $('#drop').addEventListener(ev, e => {e.preventDefault(); $('#drop').classList.remove('over');}));
+  $('#drop').addEventListener('drop', e => upload(e.dataTransfer.files));
+  $('#approveSel').onclick = approveSelected;
+  $('#searchBtn').onclick = loadArchive;
+  setInterval(() => { if (!$('#tab-review').hidden) loadReview(true); }, 3000);
+  show('upload'); loadReview(); loadArchive();
+}
+function show(tab) {
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  ['upload','review','archive'].forEach(t => $('#tab-' + t).hidden = t !== tab);
+  if (tab === 'review') loadReview();
+  if (tab === 'archive') loadArchive();
+}
+async function upload(files) {
+  if (!files.length) return;
+  const fd = new FormData();
+  for (const f of files) fd.append('files', f);
+  const log = $('#uploadLog');
+  try {
+    const res = await api('/api/documents', {method:'POST', body:fd});
+    log.innerHTML = res.accepted.map(a => `<div class="card">Принят: <b>${a.id.slice(0,8)}</b> — в обработке…</div>`).join('')
+      + res.errors.map(e => `<div class="card err">${e.filename}: ${e.error}</div>`).join('') + log.innerHTML;
+    $('#fileInput').value = '';
+    show('review');
+  } catch (e) { log.innerHTML = `<div class="card err">Ошибка загрузки: ${e.message}</div>` + log.innerHTML; }
+}
+function catName(id) { const c = CATS.find(x => x.id === id); return c ? c.name_ru : id; }
+function stBadge(s) { return `<span class="status st-${s}">${s}</span>`; }
+async function loadReview(silent) {
+  let docs;
+  try { docs = (await api('/api/documents')).documents; }
+  catch (e) { if (!silent) $('#reviewList').innerHTML = `<div class="card err">${e.message}</div>`; return; }
+  const inWork = docs.filter(d => d.status !== 'archived');
+  $('#reviewCount').textContent = inWork.length ? `(${inWork.length})` : '';
+  if (!inWork.length) { $('#reviewList').innerHTML = '<div class="card muted">Нет документов в работе.</div>'; return; }
+  $('#reviewList').innerHTML = `<div class="card"><table><tr><th></th><th>Файл</th><th>Тип</th><th>Предлагаемая папка</th><th>Статус</th><th>Действие</th></tr>${
+    inWork.map(d => {
+      const s = d.suggestion || {};
+      const opts = CATS.map(c => `<option value="${c.id}" ${s.category_id===c.id?'selected':''}>${c.name_ru}</option>`).join('');
+      const canApprove = d.status === 'awaiting_review';
+      return `<tr><td>${canApprove?`<input type="checkbox" data-id="${d.id}">`:''}</td>
+        <td><details><summary><b>${esc(d.original_name)}</b> <span class="muted">${Math.round(d.size/1024)} КБ</span></summary>
+          <div class="muted">Движок: ${esc(d.engine||'—')} · LLM: ${esc(d.llm_model||d.llm_mode)} ${d.last_error?`<div class="err">${esc(d.last_error)}</div>`:''}</div>
+          ${(d.warnings||[]).map(w=>`<div class="warn">⚠ ${esc(w)}</div>`).join('')}
+          <div class="muted">Описание:</div><div>${esc(s.summary||d.summary||'—')}</div>
+          <div class="muted">Тип: ${esc(s.document_type||'—')} · Ключевые слова: ${esc((s.keywords||[]).join(', ')||'—')}</div>
+          ${s.evidence_excerpt?`<div class="muted">Цитата: «${esc(s.evidence_excerpt)}»</div>`:''}
+          <div class="muted">Извлечённый текст:</div><pre class="preview">${esc(d.preview||'(пока нет)')}</pre>
+        </details></td>
+        <td>${esc(s.document_type||'—')}</td>
+        <td>${canApprove?`<select data-cat="${d.id}">${opts}</select>
+          <br><input type="text" data-title="${d.id}" value="${escAttr(s.title||'')}" placeholder="Название" style="margin-top:4px;width:180px">`
+          :esc(d.approved_category?catName(d.approved_category):(s.category_id?catName(s.category_id):'—'))}</td>
+        <td>${stBadge(d.status)}<div class="muted">${esc(d.extraction_status||'')}</div></td>
+        <td>${d.status==='failed'?`<button class="act ghost" onclick="retryDoc('${d.id}')">Повторить</button>`:''}
+          ${canApprove?`<button class="act" onclick="approveDoc('${d.id}')">Подтвердить</button>`:''}</td></tr>`;
+    }).join('')}</table></div>`;
+}
+async function approveDoc(id) {
+  const cat = document.querySelector(`[data-cat="${id}"]`);
+  const title = document.querySelector(`[data-title="${id}"]`);
+  try {
+    await api(`/api/documents/${id}/approve`, {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({category_id: cat?cat.value:'other', title: title?title.value:'', summary:''})});
+    loadReview(); loadArchive();
+  } catch (e) { alert('Ошибка: ' + e.message); }
+}
+async function approveSelected() {
+  const boxes = [...document.querySelectorAll('input[type=checkbox][data-id]:checked')];
+  for (const b of boxes) await approveDoc(b.dataset.id);
+}
+async function retryDoc(id) { await api(`/api/documents/${id}/retry`, {method:'POST'}); loadReview(); }
+async function loadArchive() {
+  const q = $('#q').value, cat = $('#fcat').value;
+  const docs = (await api(`/api/documents?status=archived${cat?'&category='+cat:''}${q?'&search='+encodeURIComponent(q):''}`)).documents;
+  $('#archiveList').innerHTML = docs.length ? `<div class="card"><table><tr><th>Название</th><th>Папка</th><th>Файлы</th></tr>${
+    docs.map(d => `<tr><td><b>${esc(d.title||d.original_name)}</b><div class="muted">${esc(d.summary||'')}</div><div class="muted">${esc(d.original_name)}</div></td>
+      <td>${esc(catName(d.approved_category))}</td>
+      <td><a href="/api/documents/${d.id}/files/original">оригинал</a> · <a href="/api/documents/${d.id}/files/content">md</a> · <a href="/api/documents/${d.id}/files/metadata">meta</a></td></tr>`).join('')}</table></div>'
+    : '<div class="card muted">Архив пуст.</div>';
+}
+function esc(s) { return String(s??'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function escAttr(s) { return esc(s).replace(/"/g, '&quot;'); }
+init();
+</script>
+</body>
+</html>
