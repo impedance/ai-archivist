@@ -22,14 +22,18 @@ def make_mixed_quality_pdf_bytes() -> bytes:
     from reportlab.lib.utils import ImageReader
     from reportlab.pdfgen import canvas
 
-    scan = Image.new("RGB", (612, 792), "white")
-    draw = ImageDraw.Draw(scan)
     font = ImageFont.load_default(size=36)
-    draw.text((45, 360), "SCANNED MAIN BODY", fill="black", font=font)
+
+    def scan_page(text):
+        image = Image.new("RGB", (612, 792), "white")
+        ImageDraw.Draw(image).text((45, 360), text, fill="black", font=font)
+        return image
 
     buf = io.BytesIO()
     pdf = canvas.Canvas(buf, pagesize=(612, 792))
-    pdf.drawImage(ImageReader(scan), 0, 0, width=612, height=792)
+    first_scan = scan_page("SCANNED MAIN BODY")
+    pdf.drawImage(ImageReader(first_scan), 0, 0, width=612, height=792)
+    first_scan.close()
     pdf.setFont("Helvetica", 9)
     pdf.drawString(48, 45, "Registry stamp 2026")
     pdf.showPage()
@@ -38,6 +42,12 @@ def make_mixed_quality_pdf_bytes() -> bytes:
     for line in range(18):
         pdf.drawString(48, 740 - line * 36,
                        f"TEXT PAGE CONTROL {line:02d} full text remains searchable")
+    pdf.showPage()
+    appendix_scan = scan_page("SCANNED APPENDIX BODY")
+    pdf.drawImage(ImageReader(appendix_scan), 0, 0, width=612, height=792)
+    appendix_scan.close()
+    pdf.setFont("Helvetica", 9)
+    pdf.drawString(48, 45, "Registry stamp 2026")
     pdf.showPage()
     pdf.save()
     return buf.getvalue()
@@ -150,7 +160,8 @@ def test_AC02_pdf_scanned_page_gets_ocr_without_rereading_text_pages(env):
     content = c.get(f"/api/documents/{doc_id}/files/content").text
     assert "SCANNED MAIN BODY" in content
     assert "TEXT PAGE CONTROL 00" in content
+    assert "SCANNED APPENDIX" in content
 
     extraction = c.get(f"/api/documents/{doc_id}/files/extraction").json()
-    assert extraction["data"]["ocr_pages"] == [1]
+    assert extraction["data"]["ocr_pages"] == [1, 3]
     assert c.get(f"/api/documents/{doc_id}/files/original").content == original
