@@ -219,11 +219,27 @@ class Extractor:
                         + ", ".join(map(str, weak_pages))
                         + " — распознаю только эти страницы"
                     )
-                    ocr_texts = _pdf_ocr_pages(path, self.ocr_langs, weak_pages)
+                    ocr_texts = {}
+                    failed_pages = []
+                    for page_number in weak_pages:
+                        try:
+                            ocr_texts.update(_pdf_ocr_pages(
+                                path, self.ocr_langs, [page_number]))
+                        except Exception as e:  # noqa: BLE001 - preserve other pages
+                            failed_pages.append(page_number)
+                            log.warning("pdf page %d OCR failed: %s", page_number, e)
                     md = _pdf_markdown(page_texts, ocr_texts)
-                    data["ocr_pages"] = weak_pages
-                    engine = "pypdf+tesseract"
-                    warnings.append("распознанные страницы OCR могут содержать ошибки")
+                    data["ocr_pages"] = sorted(ocr_texts)
+                    if failed_pages:
+                        data["ocr_failed_pages"] = failed_pages
+                        warnings.append(
+                            "OCR не удался на страницах "
+                            + ", ".join(map(str, failed_pages))
+                            + "; сохранён доступный текст"
+                        )
+                    if ocr_texts:
+                        engine = "pypdf+tesseract"
+                        warnings.append("распознанные страницы OCR могут содержать ошибки")
                 else:
                     data["ocr_pages"] = []
             elif ext in (".png", ".jpg", ".jpeg"):
