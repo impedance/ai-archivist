@@ -145,7 +145,8 @@ def _pdf_ocr_pages(path: str, langs: str,
 def _pdf_markdown(page_texts: list[str], ocr_texts: dict[int, str]) -> str:
     parts = []
     for page_number, page_text in enumerate(page_texts, start=1):
-        text = ocr_texts.get(page_number) or page_text
+        ocr_text = ocr_texts.get(page_number)
+        text = "\n".join(value for value in (page_text, ocr_text) if value)
         if text:
             ocr_marker = " (OCR)" if page_number in ocr_texts else ""
             parts.append(f"<!-- page {page_number}{ocr_marker} -->\n{text}")
