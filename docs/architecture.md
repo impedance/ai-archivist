@@ -14,7 +14,46 @@ SQLite: `documents(uuid, batch_id, original_name, mime, sha256, size, created_at
 Состояния: `uploaded → queued → extracting → classifying → awaiting_review → archiving → archived`; ошибки: `failed` (retry доступен). Пустой слепок ≠ успех. Restart: `queued/extracting/classifying/archiving` (с истёкшим lease) возвращаются в `queued`; повторное подтверждение идемпотентно.
 
 ## Архив (`/data/archive/`)
-`AGENTS.md`, `INDEX.md`, `index.json` (только `archived`, детерминированная генерация), `<category>/<uuid>/{original.*, content.md, extraction.json, metadata.json}`. Пути — только из allowlist категорий + UUID (защита от traversal). Перезаписи исходных байтов нет. Файловая операция + SQLite не одна транзакция → staging + `archiving` + recovery при старте + `rebuild-index`.
+`AGENTS.md`, `INDEX.md`, `index.json` (только `archived`, детерминированная генерация), `<category>/<uuid>/{original.*, document.md, content.md, extraction.json, metadata.json}`. Пути — только из allowlist категорий + UUID (защита от traversal). Перезаписи исходных байтов нет. Файловая операция + SQLite не одна транзакция → staging + `archiving` + recovery при старте + `rebuild-index`.
+
+### Паспорт документа (checkpoint 1, Issue #8)
+`document.md` — OKF-inspired минималистичный паспорт (не полный OKF):
+YAML frontmatter (`type/title/description/category/tags`, стабильный `doc_id`,
+ссылки `original/content/self`, `original_sha256`, движок/статус извлечения,
+найденные даты/номера, `coverage_warnings`, `verified_by: human:reviewer`,
+пометка «папка подтверждена, факты — нет») + компактное тело (содержание,
+карта разделов/страниц/листов, происхождение, покрытие, правило цитирования).
+Значения заземлены в `content.md`/`extraction.json`; неизвестное — пусто.
+Генерируется при подтверждении (`backend/app/passport.py`), старые архивы
+добираются backfill'ом в `regenerate_index`. `INDEX.md`/`index.json`
+ссылаются на паспорт первым; `index.json` дополнительно несёт `document`,
+`engine`, `extraction_status` без выноса длинных текстов.
+
+### Read-only доступ агентов (checkpoint 1, Issue #8)
+Только подтверждённые документы: `GET /api/search` (лексический поиск
+с нормализацией ё/пунктуации по метаданным + ограниченному префиксу
+`content.md`), `GET /api/documents/{id}/read` (ограниченный фрагмент по
+локатору: PDF-страница / XLSX-лист / DOCX-раздел, лимиты размера),
+`GET /api/documents/{id}/files/{kind}` (`document|content|extraction|
+metadata|original`). Неподтверждённые через эти пути не видны (404).
+Без embeddings/внешних вызовов; документы — недоверенные данные.
+
+### Тонкий Q&A поверх того же поиска (checkpoint 2, Issue #8)
+Общее ядро `_search_archived()` используют и `/api/search`, и `GET /api/ask`,
+поэтому обе выдачи видят одни и те же доказательства. `/api/ask` возвращает
+проверенные фрагменты (`evidence`: цитата — дословный срез `content.md`,
+флаг `verified`, ссылки на паспорт/чтение/оригинал). Сгенерированный ответ
+добавляется только при разрешённом внешнем LLM (`LLM_MODE=api` +
+`ALLOW_EXTERNAL_LLM=true` + ключ): модель получает только evidence,
+цитаты в ответе проверяются против retrieved-источников (ID из выдачи,
+дословное вхождение), непроверенные отбрасываются со счётчиком. Без ключа —
+честный 503 с тем же evidence, без stub-демо и без фактов из памяти модели.
+В UI — та же выдача в тонкой форме «Спросить» на вкладке архива
+(без редизайна, вкладка согласования не тронута — см. PR #4).
+Замер: `scripts/bench_filefirst.py` (ingest-латентности, approve→searchable,
+`/api/search` vs внешний `ugrep` по файлам архива, frozen-кейсы top-1/top-3,
+валидность ссылок, honest-abstention). `ugrep` — только внешний бинарник
+для сравнения, в образ не входит, зависимости не добавляет.
 
 ## Ограничения (проверенные)
 - SQLite и `/data` — один локальный volume, не сетевая ФС.

@@ -68,6 +68,14 @@ button:disabled { opacity:.5; cursor:default; }
       <a href="/api/index.md" target="_blank">INDEX.md</a>
       <a href="/api/agents.md" target="_blank">AGENTS.md</a>
     </div>
+    <div class="card">
+      <div class="row">
+        <input type="text" id="askq" placeholder="Вопрос по архиву (ответ — только по найденным фрагментам)" style="flex:1;min-width:240px">
+        <button class="act" id="askBtn">Спросить</button>
+      </div>
+      <div class="muted" style="margin-top:6px">Тот же поиск, что у кнопки «Найти». Без настроенного разрешённого LLM покажет только найденные фрагменты.</div>
+      <div id="askOut" style="margin-top:8px"></div>
+    </div>
     <div id="archiveList"></div>
   </section>
 </main>
@@ -96,6 +104,8 @@ async function init() {
   $('#drop').addEventListener('drop', e => upload(e.dataTransfer.files));
   $('#approveSel').onclick = approveSelected;
   $('#searchBtn').onclick = loadArchive;
+  $('#askBtn').onclick = askArchive;
+  $('#askq').addEventListener('keydown', e => { if (e.key === 'Enter') askArchive(); });
   setInterval(() => { if (!$('#tab-review').hidden) loadReview(true); }, 3000);
   show('upload'); loadReview(); loadArchive();
 }
@@ -165,13 +175,56 @@ async function approveSelected() {
 }
 async function retryDoc(id) { await api(`/api/documents/${id}/retry`, {method:'POST'}); loadReview(); }
 async function loadArchive() {
-  const q = $('#q').value, cat = $('#fcat').value;
-  const docs = (await api(`/api/documents?status=archived${cat?'&category='+cat:''}${q?'&search='+encodeURIComponent(q):''}`)).documents;
+  const q = $('#q').value.trim(), cat = $('#fcat').value;
+  let docs = [], searchMeta = null;
+  if (q) {
+    try {
+      const r = await api(`/api/search?q=${encodeURIComponent(q)}${cat ? '&category=' + cat : ''}`);
+      searchMeta = r; docs = r.results;
+    } catch (e) { $('#archiveList').innerHTML = `<div class="card err">${esc(e.message)}</div>`; return; }
+  } else {
+    docs = (await api(`/api/documents?status=archived${cat ? '&category=' + cat : ''}`)).documents;
+  }
   $('#archiveList').innerHTML = docs.length ? `<div class="card"><table><tr><th>Название</th><th>Папка</th><th>Файлы</th></tr>${
-    docs.map(d => `<tr><td><b>${esc(d.title||d.original_name)}</b><div class="muted">${esc(d.summary||'')}</div><div class="muted">${esc(d.original_name)}</div></td>
-      <td>${esc(catName(d.approved_category))}</td>
-      <td><a href="/api/documents/${d.id}/files/original">оригинал</a> · <a href="/api/documents/${d.id}/files/content">md</a> · <a href="/api/documents/${d.id}/files/metadata">meta</a></td></tr>`).join('')}</table></div>`
-    : '<div class="card muted">Архив пуст.</div>';
+    docs.map(d => {
+      const id = d.id || d.ID || '';
+      const title = d.title || d.original_name || id;
+      const folder = d.category ? esc(catName(d.category)) : esc(catName(d.approved_category));
+      const docLink = d.document ? `<a href="/api/documents/${id}/files/document">паспорт</a> · ` : '';
+      const match = (d.matched_in && d.matched_in.length) ? `<div class="muted">Совпало: ${esc(d.matched_in.join(', '))}</div>` : '';
+      const snip = d.snippet ? `<div class="muted">«${esc(d.snippet)}»</div>` : (d.summary ? `<div class="muted">${esc(d.summary)}</div>` : '');
+      return `<tr><td><b>${esc(title)}</b>${match}${snip}<div class="muted">${esc(d.original_name || '')}</div></td>
+      <td>${folder}</td>
+      <td>${docLink}<a href="/api/documents/${id}/files/original">оригинал</a> · <a href="/api/documents/${id}/files/content">md</a> · <a href="/api/documents/${id}/files/metadata">meta</a>${d.read ? ` · <a href="${escAttr(d.read)}">читать</a>` : ''}</td></tr>`;
+    }).join('')}</table></div>`
+    : '<div class="card muted">Ничего не найдено.</div>';
+}
+async function askArchive() {
+  const q = $('#askq').value.trim();
+  const out = $('#askOut');
+  if (!q) { out.innerHTML = '<div class="muted">Введите вопрос.</div>'; return; }
+  out.innerHTML = '<div class="muted">Ищу в архиве…</div>';
+  let r;
+  try {
+    const resp = await fetch(`/api/ask?q=${encodeURIComponent(q)}`);
+    r = await resp.json();
+    if (!resp.ok && resp.status !== 503) throw new Error((r.detail || resp.statusText).slice(0, 300));
+    if (resp.status === 503) {
+      const d = r.detail || {};
+      out.innerHTML = `<div class="warn">⚠ ${esc(d.message || 'Генерация ответов недоступна.')}</div>`
+        + evidenceHtml(d.evidence || []);
+      return;
+    }
+    const dropped = r.dropped_unverified_citations ? `<div class="warn">Отброшено непроверенных цитат: ${r.dropped_unverified_citations}</div>` : '';
+    const cits = (r.citations || []).map(c =>
+      `<div>«${esc(c.quote)}» — <span class="muted">${esc(c.doc_id.slice(0, 8))} · ${esc(c.locator)}</span></div>`).join('');
+    out.innerHTML = `<div><b>Ответ:</b> ${esc(r.answer)}</div>${dropped}${cits}` + evidenceHtml(r.evidence || []);
+  } catch (e) { out.innerHTML = `<div class="card err">${esc(e.message)}</div>`; }
+}
+function evidenceHtml(ev) {
+  if (!ev.length) return '<div class="muted">Фрагментов не найдено — в архиве нет подходящих подтверждённых документов.</div>';
+  return '<div class="muted">Найденные фрагменты:</div>' + ev.map(e =>
+    `<div class="muted">«${esc(e.quote.slice(0, 200))}…» — <b>${esc(e.title)}</b> (${esc(e.doc_id.slice(0, 8))}, ${esc(e.locator)}${e.verified ? '' : ', НЕ ПРОВЕРЕНО'})</div>`).join('');
 }
 function esc(s) { return String(s??'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function escAttr(s) { return esc(s).replace(/"/g, '&quot;'); }
