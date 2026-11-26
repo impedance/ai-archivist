@@ -14,7 +14,29 @@ SQLite: `documents(uuid, batch_id, original_name, mime, sha256, size, created_at
 Состояния: `uploaded → queued → extracting → classifying → awaiting_review → archiving → archived`; ошибки: `failed` (retry доступен). Пустой слепок ≠ успех. Restart: `queued/extracting/classifying/archiving` (с истёкшим lease) возвращаются в `queued`; повторное подтверждение идемпотентно.
 
 ## Архив (`/data/archive/`)
-`AGENTS.md`, `INDEX.md`, `index.json` (только `archived`, детерминированная генерация), `<category>/<uuid>/{original.*, content.md, extraction.json, metadata.json}`. Пути — только из allowlist категорий + UUID (защита от traversal). Перезаписи исходных байтов нет. Файловая операция + SQLite не одна транзакция → staging + `archiving` + recovery при старте + `rebuild-index`.
+`AGENTS.md`, `INDEX.md`, `index.json` (только `archived`, детерминированная генерация), `<category>/<uuid>/{original.*, document.md, content.md, extraction.json, metadata.json}`. Пути — только из allowlist категорий + UUID (защита от traversal). Перезаписи исходных байтов нет. Файловая операция + SQLite не одна транзакция → staging + `archiving` + recovery при старте + `rebuild-index`.
+
+### Паспорт документа (checkpoint 1, Issue #8)
+`document.md` — OKF-inspired минималистичный паспорт (не полный OKF):
+YAML frontmatter (`type/title/description/category/tags`, стабильный `doc_id`,
+ссылки `original/content/self`, `original_sha256`, движок/статус извлечения,
+найденные даты/номера, `coverage_warnings`, `verified_by: human:reviewer`,
+пометка «папка подтверждена, факты — нет») + компактное тело (содержание,
+карта разделов/страниц/листов, происхождение, покрытие, правило цитирования).
+Значения заземлены в `content.md`/`extraction.json`; неизвестное — пусто.
+Генерируется при подтверждении (`backend/app/passport.py`), старые архивы
+добираются backfill'ом в `regenerate_index`. `INDEX.md`/`index.json`
+ссылаются на паспорт первым; `index.json` дополнительно несёт `document`,
+`engine`, `extraction_status` без выноса длинных текстов.
+
+### Read-only доступ агентов (checkpoint 1, Issue #8)
+Только подтверждённые документы: `GET /api/search` (лексический поиск
+с нормализацией ё/пунктуации по метаданным + ограниченному префиксу
+`content.md`), `GET /api/documents/{id}/read` (ограниченный фрагмент по
+локатору: PDF-страница / XLSX-лист / DOCX-раздел, лимиты размера),
+`GET /api/documents/{id}/files/{kind}` (`document|content|extraction|
+metadata|original`). Неподтверждённые через эти пути не видны (404).
+Без embeddings/внешних вызовов; документы — недоверенные данные.
 
 ## Ограничения (проверенные)
 - SQLite и `/data` — один локальный volume, не сетевая ФС.
