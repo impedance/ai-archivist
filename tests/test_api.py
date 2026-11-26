@@ -34,8 +34,11 @@ def make_mixed_quality_pdf_bytes() -> bytes:
     first_scan = scan_page("SCANNED MAIN BODY")
     pdf.drawImage(ImageReader(first_scan), 0, 0, width=612, height=792)
     first_scan.close()
-    pdf.setFont("Helvetica", 9)
-    pdf.drawString(48, 45, "Registry stamp 2026")
+    first_stamp = pdf.beginText(48, 45)
+    first_stamp.setFont("Helvetica", 9)
+    first_stamp.setTextRenderMode(3)  # invisible to OCR, still in the PDF text layer
+    first_stamp.textLine("Registry stamp 2026")
+    pdf.drawText(first_stamp)
     pdf.showPage()
 
     pdf.setFont("Helvetica", 11)
@@ -46,8 +49,11 @@ def make_mixed_quality_pdf_bytes() -> bytes:
     appendix_scan = scan_page("SCANNED APPENDIX BODY")
     pdf.drawImage(ImageReader(appendix_scan), 0, 0, width=612, height=792)
     appendix_scan.close()
-    pdf.setFont("Helvetica", 9)
-    pdf.drawString(48, 45, "Registry stamp 2026")
+    appendix_stamp = pdf.beginText(48, 45)
+    appendix_stamp.setFont("Helvetica", 9)
+    appendix_stamp.setTextRenderMode(3)
+    appendix_stamp.textLine("Registry stamp 2026")
+    pdf.drawText(appendix_stamp)
     pdf.showPage()
     pdf.save()
     return buf.getvalue()
@@ -196,14 +202,8 @@ def test_AC02_pdf_ocr_failure_keeps_text_from_other_pages(env, monkeypatch):
     assert c.get(f"/api/documents/{doc_id}/files/original").content == original
 
 
-def test_AC02_pdf_ocr_adds_text_without_replacing_short_text_layer(env, monkeypatch):
-    """AC02: OCR augments, rather than replaces, short page text layers."""
-    from app import extractor
-
-    def recognized_body(_path, _langs, page_numbers):
-        return {number: "SCANNED BODY" for number in page_numbers}
-
-    monkeypatch.setattr(extractor, "_pdf_ocr_pages", recognized_body)
+def test_AC02_pdf_ocr_adds_text_without_replacing_short_text_layer(env):
+    """AC02: real OCR augments, rather than replaces, short page text layers."""
     c = env["client"]
     original = make_mixed_quality_pdf_bytes()
     doc_id = upload(c, "mixed-pages-text-layer.pdf", original,
@@ -213,7 +213,8 @@ def test_AC02_pdf_ocr_adds_text_without_replacing_short_text_layer(env, monkeypa
     assert c.get(f"/api/documents/{doc_id}").json()["status"] == "awaiting_review"
     content = c.get(f"/api/documents/{doc_id}/files/content").text
     assert content.count("Registry stamp 2026") == 2
-    assert content.count("SCANNED BODY") == 2
+    assert "SCANNED MAIN BODY" in content
+    assert "SCANNED APPENDIX BODY" in content
     assert "TEXT PAGE CONTROL 00" in content
     extraction = c.get(f"/api/documents/{doc_id}/files/extraction").json()
     assert extraction["data"]["ocr_pages"] == [1, 3]
