@@ -1,0 +1,7 @@
+# Dev-only tooling (fast checks). Never installed into the Docker image.
+# Pinned after actual compatibility verification (RFC-001 §8).
+-r backend/requirements.txt
+pytest==8.3.4
+pytest-bdd==9.0.1
+ruff==0.15.10
+basedpyright==1.25.0

@@ -15,7 +15,17 @@ from . import db as dbmod
 from .archive import ARCHIVE_AGENTS_MD, archive_document, regenerate_index, safe_join
 from .config import Settings
 from .extractor import ALLOWED_EXTS, check_signature
-from .models import ApproveRequest, UploadResponse
+from .models import (
+    ApproveRequest,
+    CategoriesResponse,
+    DocumentPublic,
+    DocumentsListResponse,
+    HealthResponse,
+    IndexEntry,
+    RebuildIndexResponse,
+    RetryResponse,
+    UploadResponse,
+)
 
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -41,6 +51,10 @@ def public_doc(d: dict, s: Settings) -> dict:
     if os.path.exists(inbox_preview):
         with open(inbox_preview, encoding="utf-8") as f:
             preview = f.read(2000)
+    # Empty suggestion ({}) means "no suggestion" (manual/failed LLM); expose
+    # it as null so the typed boundary never expands it into default values
+    # (which the UI would misread as a real "other" proposal).
+    suggestion = d.get("suggestion") or None
     return {
         "id": d["id"], "batch_id": d["batch_id"],
         "original_name": d["original_name"], "mime": d["mime"],
@@ -49,7 +63,7 @@ def public_doc(d: dict, s: Settings) -> dict:
         "warnings": d.get("warnings", []), "engine": d.get("engine", ""),
         "llm_provider": d.get("llm_provider", ""), "llm_model": d.get("llm_model", ""),
         "llm_mode": s.llm_mode,
-        "suggestion": d.get("suggestion"),
+        "suggestion": suggestion,
         "approved_category": d.get("approved_category", ""),
         "title": d.get("title", ""), "summary": d.get("summary", ""),
         "last_error": d.get("last_error", ""),
@@ -57,7 +71,7 @@ def public_doc(d: dict, s: Settings) -> dict:
     }
 
 
-@app.get("/healthz")
+@app.get("/healthz", response_model=HealthResponse)
 def healthz():
     s = S()
     worker_alive, worker_age = False, None
@@ -70,14 +84,14 @@ def healthz():
             "worker_heartbeat_age_s": worker_age, "llm_mode": s.llm_mode}
 
 
-@app.get("/api/categories")
+@app.get("/api/categories", response_model=CategoriesResponse)
 def categories():
     s = S()
     return {"categories": s.categories(), "llm_mode": s.llm_mode}
 
 
 @app.post("/api/documents", status_code=202, response_model=UploadResponse)
-async def upload(files: list[UploadFile] = File(...)):
+async def upload(files: list[UploadFile] = File(...)):  # noqa: B008 - canonical FastAPI pattern
     s = S()
     if len(files) > s.max_batch_files:
         raise HTTPException(400, f"слишком много файлов (максимум {s.max_batch_files})")
@@ -133,16 +147,18 @@ async def upload(files: list[UploadFile] = File(...)):
     return {"accepted": accepted, "errors": errors}
 
 
-@app.get("/api/documents")
+@app.get("/api/documents", response_model=DocumentsListResponse)
 def list_documents(status: str = "", search: str = "", category: str = ""):
     s = S()
     conn = get_conn(s)
     q = "SELECT * FROM documents WHERE 1=1"
     args: list = []
     if status:
-        q += " AND status=?"; args.append(status)
+        q += " AND status=?"
+        args.append(status)
     if category:
-        q += " AND approved_category=?"; args.append(category)
+        q += " AND approved_category=?"
+        args.append(category)
     q += " ORDER BY created_at DESC"
     docs = [dbmod.row_to_dict(r) for r in conn.execute(q, args).fetchall()]
     if search:
@@ -151,11 +167,11 @@ def list_documents(status: str = "", search: str = "", category: str = ""):
                 if s_ in (d.get("title") or "").lower()
                 or s_ in (d.get("original_name") or "").lower()
                 or s_ in (d.get("summary") or "").lower()
-                or s_ in " ".join(((d.get("suggestion") or {}).get("keywords") or [])).lower()]
+                or s_ in " ".join((d.get("suggestion") or {}).get("keywords") or []).lower()]
     return {"documents": [public_doc(d, s) for d in docs]}
 
 
-@app.get("/api/documents/{doc_id}")
+@app.get("/api/documents/{doc_id}", response_model=DocumentPublic)
 def get_document(doc_id: str):
     s = S()
     conn = get_conn(s)
@@ -165,7 +181,7 @@ def get_document(doc_id: str):
     return public_doc(dbmod.row_to_dict(row), s)
 
 
-@app.post("/api/documents/{doc_id}/approve")
+@app.post("/api/documents/{doc_id}/approve", response_model=DocumentPublic)
 def approve(doc_id: str, req: ApproveRequest):
     s = S()
     conn = get_conn(s)
@@ -181,7 +197,7 @@ def approve(doc_id: str, req: ApproveRequest):
     return public_doc(updated, s)
 
 
-@app.post("/api/documents/{doc_id}/retry")
+@app.post("/api/documents/{doc_id}/retry", response_model=RetryResponse)
 def retry(doc_id: str):
     s = S()
     conn = get_conn(s)
@@ -235,7 +251,7 @@ def api_index_md():
     return open(p, encoding="utf-8").read()
 
 
-@app.get("/api/index.json")
+@app.get("/api/index.json", response_model=list[IndexEntry])
 def api_index_json():
     p = os.path.join(S().archive_dir, "index.json")
     if not os.path.exists(p):
@@ -251,7 +267,7 @@ def api_agents_md():
     return ARCHIVE_AGENTS_MD
 
 
-@app.get("/api/rebuild-index")
+@app.get("/api/rebuild-index", response_model=RebuildIndexResponse)
 def rebuild_index():
     s = S()
     regenerate_index(get_conn(s), s)
