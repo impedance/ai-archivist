@@ -58,6 +58,10 @@ ARCHIVE_AGENTS_MD = """# Архив документов — инструкци�
   ограниченный фрагмент `content.md` по локатору (PDF: 1-based страница,
   XLSX: лист, DOCX: подстрока заголовка). Проверяй границы, соблюдай
   `coverage_warnings` из паспорта.
+- `GET /api/ask?q=...` — тонкий вопрос по архиву поверх того же поиска:
+  всегда возвращает проверенные фрагменты (`evidence`), сгенерированный
+  ответ — только при настроённом разрешённом LLM, иначе честный 503
+  с evidence. Неподтверждённые документы в ответах не участвуют.
 - `GET /api/documents/{id}/files/{kind}` — `kind: document|content|`
   `extraction|metadata|original`. Оригинальные байты неизменны (SHA-256
   в паспорте и `metadata.json`).
@@ -279,7 +283,7 @@ def regenerate_index(conn, settings) -> None:
             current = open(agents_path, encoding="utf-8").read()
         except OSError:
             current = ""
-        if "document.md" not in current or "/api/search" not in current:
+        if "document.md" not in current or "/api/search" not in current or "/api/ask" not in current:
             write_atomic(agents_path, ARCHIVE_AGENTS_MD)
 
 

@@ -134,6 +134,7 @@ def test_agents_guide_describes_passport_and_search(env):
     assert "document.md" in agents
     assert "/api/search" in agents
     assert "/api/documents/{id}/read" in agents
+    assert "/api/ask" in agents
 
 
 def test_reindex_backfills_passport_for_old_archives(env):
