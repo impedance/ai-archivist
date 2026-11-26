@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 log = logging.getLogger("archivist.extractor")
 
 ALLOWED_EXTS = {".docx", ".xlsx", ".pdf", ".png", ".jpg", ".jpeg", ".doc", ".xls"}
+PDF_MIN_TEXT_CHARS_PER_PAGE = 300
 
 MAGIC = {
     ".pdf": [b"%PDF"],
@@ -103,16 +104,18 @@ def _pdf_text(path: str) -> tuple[str, dict]:
     from pypdf import PdfReader
 
     reader = PdfReader(path)
-    parts = []
+    page_texts = []
     for i, page in enumerate(reader.pages):
         try:
             t = page.extract_text() or ""
         except Exception as e:  # noqa: BLE001 - per-page best effort
             log.warning("pdf page %d extract failed: %s", i, e)
             t = ""
-        if t.strip():
-            parts.append(f"<!-- page {i + 1} -->\n{t.strip()}")
-    return "\n\n".join(parts), {"pages": len(reader.pages)}
+        page_texts.append(t.strip())
+    return "\n\n".join(
+        f"<!-- page {i} -->\n{text}"
+        for i, text in enumerate(page_texts, start=1) if text
+    ), {"pages": len(page_texts), "page_texts": page_texts}
 
 
 def _ocr_image(image, langs: str) -> str:
@@ -121,16 +124,33 @@ def _ocr_image(image, langs: str) -> str:
     return pytesseract.image_to_string(image, lang=langs.replace(",", "+"))
 
 
-def _pdf_ocr(path: str, langs: str) -> tuple[str, dict]:
+def _pdf_ocr_pages(path: str, langs: str,
+                   page_numbers: list[int]) -> dict[int, str]:
     from pdf2image import convert_from_path
 
-    images = convert_from_path(path, dpi=200)
+    recognized: dict[int, str] = {}
+    for page_number in page_numbers:
+        images = convert_from_path(
+            path, dpi=200, first_page=page_number, last_page=page_number)
+        try:
+            if len(images) != 1:
+                raise RuntimeError("PDF renderer returned an incomplete page")
+            recognized[page_number] = _ocr_image(images[0], langs).strip()
+        finally:
+            for image in images:
+                image.close()
+    return recognized
+
+
+def _pdf_markdown(page_texts: list[str], ocr_texts: dict[int, str]) -> str:
     parts = []
-    for i, img in enumerate(images):
-        t = _ocr_image(img, langs).strip()
-        if t:
-            parts.append(f"<!-- page {i + 1} (OCR) -->\n{t}")
-    return "\n\n".join(parts), {"pages": len(images), "ocr": True}
+    for page_number, page_text in enumerate(page_texts, start=1):
+        ocr_text = ocr_texts.get(page_number)
+        text = "\n".join(value for value in (page_text, ocr_text) if value)
+        if text:
+            ocr_marker = " (OCR)" if page_number in ocr_texts else ""
+            parts.append(f"<!-- page {page_number}{ocr_marker} -->\n{text}")
+    return "\n\n".join(parts)
 
 
 def _image_to_markdown(path: str, langs: str) -> tuple[str, dict]:
@@ -187,11 +207,42 @@ class Extractor:
             elif ext == ".pdf":
                 md, data = _pdf_text(path)
                 engine = "pypdf"
-                if len(md.strip()) < 50:
-                    warnings.append("текстовый слой почти пуст — пробую OCR")
-                    md, data = _pdf_ocr(path, self.ocr_langs)
-                    engine = "pypdf+tesseract"
-                    warnings.append("документ распознан через OCR, возможны ошибки")
+                page_texts = data.pop("page_texts")
+                # A document-wide threshold misses scanned pages when short
+                # registration marks make the overall text layer look usable.
+                weak_pages = [
+                    number for number, text in enumerate(page_texts, start=1)
+                    if len(text) < PDF_MIN_TEXT_CHARS_PER_PAGE
+                ]
+                if weak_pages:
+                    warnings.append(
+                        "короткий текстовый слой на страницах "
+                        + ", ".join(map(str, weak_pages))
+                        + " — распознаю только эти страницы"
+                    )
+                    ocr_texts = {}
+                    failed_pages = []
+                    for page_number in weak_pages:
+                        try:
+                            ocr_texts.update(_pdf_ocr_pages(
+                                path, self.ocr_langs, [page_number]))
+                        except Exception as e:  # noqa: BLE001 - preserve other pages
+                            failed_pages.append(page_number)
+                            log.warning("pdf page %d OCR failed: %s", page_number, e)
+                    md = _pdf_markdown(page_texts, ocr_texts)
+                    data["ocr_pages"] = sorted(ocr_texts)
+                    if failed_pages:
+                        data["ocr_failed_pages"] = failed_pages
+                        warnings.append(
+                            "OCR не удался на страницах "
+                            + ", ".join(map(str, failed_pages))
+                            + "; сохранён доступный текст"
+                        )
+                    if ocr_texts:
+                        engine = "pypdf+tesseract"
+                        warnings.append("распознанные страницы OCR могут содержать ошибки")
+                else:
+                    data["ocr_pages"] = []
             elif ext in (".png", ".jpg", ".jpeg"):
                 md, data = _image_to_markdown(path, self.ocr_langs)
                 engine = "tesseract"

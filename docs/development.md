@@ -25,6 +25,8 @@ DATA_DIR=/tmp/aiarch-data pytest tests/ -x -q
 ## Фикстуры
 Синтетические документы генерируются `scripts/make_fixtures.py` в `fixtures/` (DOCX, XLSX, текстовый PDF, скан-PDF, PNG, DOC, XLS). Реальные пользовательские документы в Git не коммитятся.
 
+Ограничения и измерения классификатора описаны в [classification-evaluation.md](classification-evaluation.md); приведённые там результаты на синтетических примерах не являются оценкой на отложенной выборке.
+
 ## Checkpoint для следующей сессии
 См. конец README.md («Состояние») — что работает, что следующим.
 

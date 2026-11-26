@@ -17,6 +17,48 @@ def make_docx_bytes() -> bytes:
     return buf.getvalue()
 
 
+def make_mixed_quality_pdf_bytes() -> bytes:
+    from PIL import Image, ImageDraw, ImageFont
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen import canvas
+
+    font = ImageFont.load_default(size=36)
+
+    def scan_page(text):
+        image = Image.new("RGB", (612, 792), "white")
+        ImageDraw.Draw(image).text((45, 360), text, fill="black", font=font)
+        return image
+
+    buf = io.BytesIO()
+    pdf = canvas.Canvas(buf, pagesize=(612, 792))
+    first_scan = scan_page("SCANNED MAIN BODY")
+    pdf.drawImage(ImageReader(first_scan), 0, 0, width=612, height=792)
+    first_scan.close()
+    first_stamp = pdf.beginText(48, 45)
+    first_stamp.setFont("Helvetica", 9)
+    first_stamp.setTextRenderMode(3)  # invisible to OCR, still in the PDF text layer
+    first_stamp.textLine("Registry stamp 2026")
+    pdf.drawText(first_stamp)
+    pdf.showPage()
+
+    pdf.setFont("Helvetica", 11)
+    for line in range(18):
+        pdf.drawString(48, 740 - line * 36,
+                       f"TEXT PAGE CONTROL {line:02d} full text remains searchable")
+    pdf.showPage()
+    appendix_scan = scan_page("SCANNED APPENDIX BODY")
+    pdf.drawImage(ImageReader(appendix_scan), 0, 0, width=612, height=792)
+    appendix_scan.close()
+    appendix_stamp = pdf.beginText(48, 45)
+    appendix_stamp.setFont("Helvetica", 9)
+    appendix_stamp.setTextRenderMode(3)
+    appendix_stamp.textLine("Registry stamp 2026")
+    pdf.drawText(appendix_stamp)
+    pdf.showPage()
+    pdf.save()
+    return buf.getvalue()
+
+
 def upload(client, name, content, mime="application/octet-stream"):
     return client.post("/api/documents", files={"files": (name, content, mime)})
 
@@ -108,3 +150,71 @@ def test_AC08_broken_and_forbidden_files_do_not_block_others(env):
     c.post(f"/api/documents/{bad['accepted'][0]['id']}/retry")
     process_all(env)
     assert c.get(f"/api/documents/{bad['accepted'][0]['id']}").json()["status"] == "failed"
+
+
+def test_AC02_pdf_scanned_page_gets_ocr_without_rereading_text_pages(env):
+    """AC02: mixed PDF pages use OCR for sparse image text and retain strong text layers."""
+    c = env["client"]
+    original = make_mixed_quality_pdf_bytes()
+    doc_id = upload(c, "mixed-pages.pdf", original, "application/pdf").json()["accepted"][0]["id"]
+    process_all(env)
+
+    assert c.get(f"/api/documents/{doc_id}").json()["status"] == "awaiting_review"
+    assert c.post(f"/api/documents/{doc_id}/approve",
+                  json={"category_id": "contracts", "title": "Mixed PDF", "summary": ""}).status_code == 200
+
+    content = c.get(f"/api/documents/{doc_id}/files/content").text
+    assert "SCANNED MAIN BODY" in content
+    assert "TEXT PAGE CONTROL 00" in content
+    assert "SCANNED APPENDIX" in content
+
+    extraction = c.get(f"/api/documents/{doc_id}/files/extraction").json()
+    assert extraction["data"]["ocr_pages"] == [1, 3]
+    assert c.get(f"/api/documents/{doc_id}/files/original").content == original
+
+
+def test_AC02_pdf_ocr_failure_keeps_text_from_other_pages(env, monkeypatch):
+    """AC02: one failed page OCR keeps text already extracted from the document."""
+    from pdf2image import convert_from_path
+
+    def fail_appendix(*args, **kwargs):
+        if kwargs.get("first_page") == kwargs.get("last_page") == 3:
+            raise RuntimeError("synthetic OCR failure")
+        return convert_from_path(*args, **kwargs)
+
+    monkeypatch.setattr("pdf2image.convert_from_path", fail_appendix)
+    c = env["client"]
+    original = make_mixed_quality_pdf_bytes()
+    doc_id = upload(c, "mixed-pages-ocr-failure.pdf", original,
+                    "application/pdf").json()["accepted"][0]["id"]
+    process_all(env)
+
+    assert c.get(f"/api/documents/{doc_id}").json()["status"] == "awaiting_review"
+    content = c.get(f"/api/documents/{doc_id}/files/content").text
+    assert "SCANNED MAIN BODY" in content
+    assert "TEXT PAGE CONTROL 00" in content
+    extraction = c.get(f"/api/documents/{doc_id}/files/extraction").json()
+    assert extraction["status"] == "partial"
+    assert extraction["data"]["ocr_pages"] == [1]
+    assert extraction["data"]["ocr_failed_pages"] == [3]
+    detail = c.get(f"/api/documents/{doc_id}").json()
+    assert "OCR не удался на страницах 3" in " ".join(detail["warnings"])
+    assert c.get(f"/api/documents/{doc_id}/files/original").content == original
+
+
+def test_AC02_pdf_ocr_adds_text_without_replacing_short_text_layer(env):
+    """AC02: real OCR augments, rather than replaces, short page text layers."""
+    c = env["client"]
+    original = make_mixed_quality_pdf_bytes()
+    doc_id = upload(c, "mixed-pages-text-layer.pdf", original,
+                    "application/pdf").json()["accepted"][0]["id"]
+    process_all(env)
+
+    assert c.get(f"/api/documents/{doc_id}").json()["status"] == "awaiting_review"
+    content = c.get(f"/api/documents/{doc_id}/files/content").text
+    assert content.count("Registry stamp 2026") == 2
+    assert "SCANNED MAIN BODY" in content
+    assert "SCANNED APPENDIX BODY" in content
+    assert "TEXT PAGE CONTROL 00" in content
+    extraction = c.get(f"/api/documents/{doc_id}/files/extraction").json()
+    assert extraction["data"]["ocr_pages"] == [1, 3]
