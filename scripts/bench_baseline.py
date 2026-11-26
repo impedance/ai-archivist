@@ -76,7 +76,6 @@ def main():
                 if i == 0:
                     last_len = len(res.markdown)
                     missing_any = [c for c in controls if c not in res.markdown]
-            err = ""
         except Exception as e:  # noqa: BLE001
             docs.append({"file": label, "status": "ERROR", "error": str(e)[:200]})
             continue

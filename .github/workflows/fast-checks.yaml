@@ -1,0 +1,21 @@
+name: fast-checks
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+jobs:
+  fast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install (pinned dev tooling only, no Docker)
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+      - name: Static + contracts + fast product specs
+        run: make check VENV=.venv DATA_DIR=/tmp/aiarch-data

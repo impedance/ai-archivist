@@ -82,7 +82,6 @@ def classify_via_api(extracted_text: str, categories: list[dict],
     """Returns (parsed_json, actual_model_id). Raises RuntimeError on failure."""
     import httpx
 
-    allowed = [c["id"] for c in categories]
     text, truncated = truncate_text(extracted_text, max_chars)
     cat_list = ", ".join(f"{c['id']} ({c.get('name_ru', '')})" for c in categories)
     user_msg = (
