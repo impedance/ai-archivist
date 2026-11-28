@@ -2,11 +2,11 @@
 category -> approve -> archive -> download. Requires running stack
 (BASE_URL and TEST_PROJECT must identify the isolated smoke instance) with fixtures present.
 """
+import json
 import os
 import re
-import tempfile
 import subprocess
-import json
+import tempfile
 import time
 
 import pytest

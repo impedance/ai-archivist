@@ -9,6 +9,7 @@ TABLE_ROWS = [("Наименование", "Кол-во", "Цена"), ("Нас�
 
 # DOCX (text + table)
 from docx import Document
+
 doc = Document()
 doc.add_heading("Договор поставки оборудования № 42", level=1)
 doc.add_paragraph(RU_TEXT)
@@ -22,6 +23,7 @@ doc.save(os.path.join(FIX, "contract.docx"))
 
 # XLSX (two sheets)
 from openpyxl import Workbook
+
 wb = Workbook()
 ws = wb.active
 ws.title = "Спецификация"
@@ -34,10 +36,12 @@ ws2.append(["Поставка", "оборудования"])
 wb.save(os.path.join(FIX, "spec.xlsx"))
 
 # Text PDF
+import glob
+
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-import glob
+
 dejavu = glob.glob("/usr/share/fonts/**/DejaVuSans.ttf", recursive=True)
 if dejavu:
     pdfmetrics.registerFont(TTFont("DVS", dejavu[0]))
@@ -45,6 +49,7 @@ if dejavu:
 else:
     font = "Helvetica"  # fallback: latin-only text below
 from reportlab.pdfgen import canvas
+
 c = canvas.Canvas(os.path.join(FIX, "contract_text.pdf"), pagesize=A4)
 c.setFont(font, 12)
 c.drawString(50, 800, "Договор поставки оборудования № 42" if font == "DVS" else "Contract N42")
@@ -53,8 +58,10 @@ c.drawString(50, 760, "Насос НМ-100 кол-во 2 цена 150000" if fon
 c.save()
 
 # Scanned PDF (image-only) + PNG: render text as image via PIL (Cyrillic font!)
-from PIL import Image, ImageDraw, ImageFont
 import glob as _glob
+
+from PIL import Image, ImageDraw, ImageFont
+
 _dvs = _glob.glob("/usr/share/fonts/**/DejaVuSans.ttf", recursive=True)
 _font = ImageFont.truetype(_dvs[0], 44) if _dvs else ImageFont.load_default()
 img = Image.new("RGB", (1400, 700), "white")
@@ -68,6 +75,7 @@ img.save(os.path.join(FIX, "act_scan.pdf"), "PDF")
 # Legacy DOC / XLS via LibreOffice if present, else python-level OLE note
 import shutil
 import subprocess
+
 if shutil.which("soffice"):
     subprocess.run(["soffice", "--headless", "--convert-to", "doc",
                     "--outdir", FIX, os.path.join(FIX, "contract.docx")],
@@ -76,7 +84,7 @@ if shutil.which("soffice"):
                     "--outdir", FIX, os.path.join(FIX, "spec.xlsx")],
                    capture_output=True, timeout=120)
     # normalize names
-    for a, b in [("contract.doc", "contract.doc"), ("spec.xls", "spec.xls")]:
+    for _a, _b in [("contract.doc", "contract.doc"), ("spec.xls", "spec.xls")]:
         pass
     print("legacy fixtures converted via LibreOffice")
 else:

@@ -16,6 +16,27 @@ SQLite: `documents(uuid, batch_id, original_name, mime, sha256, size, created_at
 ## Архив (`/data/archive/`)
 `AGENTS.md`, `INDEX.md`, `index.json` (только `archived`, детерминированная генерация), `<category>/<uuid>/{original.*, content.md, extraction.json, metadata.json}`. Пути — только из allowlist категорий + UUID (защита от traversal). Перезаписи исходных байтов нет. Файловая операция + SQLite не одна транзакция → staging + `archiving` + recovery при старте + `rebuild-index`.
 
+## Типизированные контракты (Issue #3)
+
+Единственный источник типов API — `backend/app/models.py` (Pydantic):
+`DocumentPublic`, `DocumentsListResponse`, `RetryResponse`, `HealthResponse`,
+`CategoriesResponse`, `IndexEntry`. Эндпоинты в `backend/app/main.py` несут
+`response_model=` и не могут молча изменить форму (доказано negative control:
+смена типа ломает 8/9 BDD-сценариев). Frontend-типы не дублируются вручную:
+`scripts/gen_api_types.py` выводит их из живого OpenAPI в
+`backend/app/static/api-types.d.ts`; `make check` падает при дрейфе.
+Статика: `ruff` на всём дереве + `basedpyright` на типизированной границе
+(models/main/config/generator/steps-хелпер); остальной legacy-backend вне
+strict до измеримой необходимости. Вынос инлайн-JS и TS-check отложены:
+тот же файл переписывает неслитый PR #4 — вмешательство создало бы конфликт.
+
+## Диагностика (Issue #3)
+
+`scripts/doctor.py` (read-only, JSON): healthz (api/worker), SQLite
+read-only (`mode=ro`: счётчики по статусам, глубина очереди, последние failed
+с причинами без содержимого документов), TCP-доступность LLM-хоста без ключа
+и запросов, loadavg/mem/disk, `docker compose ps`. Без графаны/прометея.
+
 ## Ограничения (проверенные)
 - SQLite и `/data` — один локальный volume, не сетевая ФС.
 - Один worker, последовательная обработка; один классификационный LLM-запрос на документ, без бесконечных ретраев.

@@ -1,0 +1,22 @@
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# sys.path bootstrap before backend imports is idiomatic for scripts/tests.
+"scripts/make_fixtures.py" = ["E402"]
+
+[tool.basedpyright]
+# Targeted typing: strict on the typed API boundary (models.py), basic
+# everywhere else. Legacy dict-based internals stay out of strict scope
+# until a measured need appears (Issue #3: narrow, not blanket).
+typeCheckingMode = "basic"
+
+[tool.pytest.ini_options]
+markers = [
+    "e2e: browser checks against the isolated Docker stack (needs BASE_URL + TEST_PROJECT)",
+]

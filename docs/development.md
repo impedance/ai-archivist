@@ -13,9 +13,31 @@ docker compose logs -f app worker
 ## Локально без Docker (быстрые проверки)
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
-pip install -r backend/requirements.txt
+pip install -r backend/requirements.txt -r backend/requirements-dev.txt
 DATA_DIR=/tmp/aiarch-data pytest tests/ -x -q
 ```
+
+Путь `-r requirements.txt` внутри `backend/requirements-dev.txt` резолвится
+относительно самого файла — не `-r backend/requirements.txt`, иначе pip ищет
+`backend/backend/requirements.txt` и `make venv` ставит только продуктовые зависимости.
+
+`basedpyright` через pip тянет `nodejs-wheel` (~206 МБ). Если Node уже есть в системе,
+экономнее поставить его через npm (`npm i -g basedpyright@1.25.0`) — Makefile берёт
+`.venv/bin/basedpyright`, иначе `basedpyright` из `PATH`; версия должна совпадать с пином.
+
+## Стандартные команды (Issue #3)
+
+```bash
+make check   # быстро (~8 c): ruff + basedpyright + дрейф api-типов + быстрые продуктовые спеки, без Docker/OCR/LLM/браузера
+make verify  # изолированно (~45 c): scripts/smoke.sh в отдельном проекте/порту/volum'е + статус e2e
+make doctor  # read-only JSON-диагностика: api/worker/SQLite/LLM-доступность/ресурсы/docker
+make bench   # scripts/bench_baseline.py (~7 c, CPU-only, синтетика)
+make up      # docker compose up -d --build (рабочий стек)
+```
+
+Замеры (2026-11-26, dev-машина): `check` 8 c, `doctor` 0.3 c,
+`bench` 7 c, `verify`/smoke 44 c (образ закэширован), e2e — NOT RUN
+(playwright не установлен; гейт verify — изолированный smoke).
 
 ## Диагностика
 - `GET /healthz` различает готовность API и возможность обработки (`worker_alive`, возраст последнего heartbeat).
