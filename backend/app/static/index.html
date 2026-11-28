@@ -31,6 +31,9 @@ select,input[type=text] { padding:6px 8px; border:1px solid var(--line); border-
 button.act { padding:7px 12px; border-radius:7px; border:1px solid var(--acc); background:var(--acc); color:#fff; cursor:pointer; font-size:13px; }
 button.ghost { background:#fff; color:var(--acc); }
 button:disabled { opacity:.5; cursor:default; }
+#pdfTables { max-width: min(90vw, 1200px); border: 1px solid #ccd6e2; border-radius: 8px; }
+#pdfTableResults { overflow: auto; max-height: 62vh; }
+#pdfTableResults td { white-space: pre-line; vertical-align: top; }
 </style>
 </head>
 <body>
@@ -71,6 +74,17 @@ button:disabled { opacity:.5; cursor:default; }
     <div id="archiveList"></div>
   </section>
 </main>
+<dialog id="pdfTables">
+  <h2>Таблицы из PDF</h2>
+  <p id="pdfTableName"></p>
+  <form id="pdfTableForm">
+    <label>Страница <input id="pdfTablePage" type="number" min="1" step="1" value="1" required></label>
+    <button type="submit" class="act">Извлечь таблицы</button>
+    <button type="button" class="act ghost" id="closePdfTables">Закрыть</button>
+  </form>
+  <p id="pdfTableMessage" role="status">Укажите номер страницы как в просмотрщике PDF.</p>
+  <div id="pdfTableResults"></div>
+</dialog>
 <script>
 const $ = s => document.querySelector(s);
 let CATS = [];
@@ -96,6 +110,12 @@ async function init() {
   $('#drop').addEventListener('drop', e => upload(e.dataTransfer.files));
   $('#approveSel').onclick = approveSelected;
   $('#searchBtn').onclick = loadArchive;
+  document.addEventListener('click', event => {
+    const button = event.target.closest('button[data-pdf-tables]');
+    if (button) openPdfTables(button.dataset.pdfTables, button.dataset.filename);
+  });
+  $('#closePdfTables').onclick = () => $('#pdfTables').close();
+  $('#pdfTableForm').onsubmit = loadPdfTables;
   setInterval(() => { if (!$('#tab-review').hidden) loadReview(true); }, 3000);
   show('upload'); loadReview(); loadArchive();
 }
@@ -118,8 +138,61 @@ async function upload(files) {
     show('review');
   } catch (e) { log.innerHTML = `<div class="card err">Ошибка загрузки: ${e.message}</div>` + log.innerHTML; }
 }
+function pdfTableButton(doc) {
+  if (!doc.original_name.toLowerCase().endsWith('.pdf')) return '';
+  return `<button type="button" class="act ghost" data-pdf-tables="${escAttr(doc.id)}"
+    data-filename="${escAttr(doc.original_name)}">Таблицы PDF</button>`;
+}
+let pdfTableRequest = 0;
+function openPdfTables(id, name) {
+  pdfTableRequest++;
+  const dialog = $('#pdfTables');
+  dialog.dataset.documentId = id;
+  $('#pdfTableName').textContent = name;
+  $('#pdfTablePage').value = '1';
+  $('#pdfTableResults').replaceChildren();
+  $('#pdfTableMessage').textContent = 'Укажите номер страницы как в просмотрщике PDF.';
+  dialog.showModal();
+}
+async function loadPdfTables(event) {
+  event.preventDefault();
+  const request = ++pdfTableRequest;
+  const id = $('#pdfTables').dataset.documentId;
+  const page = $('#pdfTablePage').value;
+  const message = $('#pdfTableMessage');
+  const results = $('#pdfTableResults');
+  results.replaceChildren();
+  message.textContent = 'Извлекаются таблицы…';
+  try {
+    const data = await api(`/api/documents/${encodeURIComponent(id)}/tables?page=${encodeURIComponent(page)}`);
+    if (request !== pdfTableRequest) return;
+    message.textContent = data.tables.length
+      ? `Страница ${data.page} из ${data.page_count}. Сверьте значения с оригиналом.`
+      : `Страница ${data.page} из ${data.page_count}. Таблицы с текстовым слоем не найдены.`;
+    for (const rows of data.tables) {
+      const table = document.createElement('table');
+      for (const values of rows) {
+        const row = table.insertRow();
+        for (const value of values) row.insertCell().textContent = value ?? '';
+      }
+      results.append(table);
+    }
+  } catch (error) {
+    if (request === pdfTableRequest) message.textContent = error.message;
+  }
+}
 function catName(id) { const c = CATS.find(x => x.id === id); return c ? c.name_ru : id; }
-function stBadge(s) { return `<span class="status st-${s}">${s}</span>`; }
+function stBadge(status) {
+  const labels = {
+    queued: 'В очереди',
+    extracting: 'Извлекается текст',
+    classifying: 'Предлагается папка',
+    awaiting_review: 'На согласовании',
+    archiving: 'Архивируется',
+    failed: 'Ошибка',
+  };
+  return `<span class="status st-${escAttr(status)}">${esc(labels[status] || status)}</span>`;
+}
 async function loadReview(silent) {
   let docs;
   try { docs = (await api('/api/documents')).documents; }
@@ -147,7 +220,7 @@ async function loadReview(silent) {
           :esc(d.approved_category?catName(d.approved_category):(s.category_id?catName(s.category_id):'—'))}</td>
         <td>${stBadge(d.status)}<div class="muted">${esc(d.extraction_status||'')}</div></td>
         <td>${d.status==='failed'?`<button class="act ghost" onclick="retryDoc('${d.id}')">Повторить</button>`:''}
-          ${canApprove?`<button class="act" onclick="approveDoc('${d.id}')">Подтвердить</button>`:''}</td></tr>`;
+          ${canApprove?`<button class="act" onclick="approveDoc('${d.id}')">Подтвердить</button> ${pdfTableButton(d)}`:''}</td></tr>`;
     }).join('')}</table></div>`;
 }
 async function approveDoc(id) {
@@ -170,7 +243,7 @@ async function loadArchive() {
   $('#archiveList').innerHTML = docs.length ? `<div class="card"><table><tr><th>Название</th><th>Папка</th><th>Файлы</th></tr>${
     docs.map(d => `<tr><td><b>${esc(d.title||d.original_name)}</b><div class="muted">${esc(d.summary||'')}</div><div class="muted">${esc(d.original_name)}</div></td>
       <td>${esc(catName(d.approved_category))}</td>
-      <td><a href="/api/documents/${d.id}/files/original">оригинал</a> · <a href="/api/documents/${d.id}/files/content">md</a> · <a href="/api/documents/${d.id}/files/metadata">meta</a></td></tr>`).join('')}</table></div>`
+      <td><a href="/api/documents/${d.id}/files/original">оригинал</a> · <a href="/api/documents/${d.id}/files/content">md</a> · <a href="/api/documents/${d.id}/files/metadata">meta</a> ${pdfTableButton(d)}</td></tr>`).join('')}</table></div>`
     : '<div class="card muted">Архив пуст.</div>';
 }
 function esc(s) { return String(s??'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
