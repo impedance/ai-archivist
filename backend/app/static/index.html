@@ -127,41 +127,92 @@ async function loadReview(silent) {
   const inWork = docs.filter(d => d.status !== 'archived');
   $('#reviewCount').textContent = inWork.length ? `(${inWork.length})` : '';
   if (!inWork.length) { $('#reviewList').innerHTML = '<div class="card muted">Нет документов в работе.</div>'; return; }
+  const drafts = new Map([...document.querySelectorAll('#reviewList select[data-cat]')].map(select => {
+    const row = select.closest('tr');
+    return [select.dataset.cat, {
+      category: select.value,
+      title: row.querySelector('[data-title]').value,
+      checked: row.querySelector('input[type="checkbox"]').checked,
+    }];
+  }));
+  const openPreviews = new Set([...document.querySelectorAll('#reviewList details[open]')].map(el => el.dataset.documentId));
   $('#reviewList').innerHTML = `<div class="card"><table><tr><th></th><th>Файл</th><th>Тип</th><th>Предлагаемая папка</th><th>Статус</th><th>Действие</th></tr>${
     inWork.map(d => {
       const s = d.suggestion || {};
-      const opts = CATS.map(c => `<option value="${c.id}" ${s.category_id===c.id?'selected':''}>${c.name_ru}</option>`).join('');
+      const draft = drafts.get(d.id);
+      const proposed = CATS.some(c => c.id === s.category_id) ? s.category_id : '';
+      const candidate = draft?.category ?? proposed;
+      const category = CATS.some(c => c.id === candidate) ? candidate : '';
+      const opts = '<option value="">Выберите папку</option>' + CATS.map(c =>
+        `<option value="${escAttr(c.id)}" ${category === c.id ? 'selected' : ''}>${esc(c.name_ru)}</option>`
+      ).join('');
       const canApprove = d.status === 'awaiting_review';
-      return `<tr><td>${canApprove?`<input type="checkbox" data-id="${d.id}">`:''}</td>
-        <td><details><summary><b>${esc(d.original_name)}</b> <span class="muted">${Math.round(d.size/1024)} КБ</span></summary>
-          <div class="muted">Движок: ${esc(d.engine||'—')} · LLM: ${esc(d.llm_model||d.llm_mode)} ${d.last_error?`<div class="err">${esc(d.last_error)}</div>`:''}</div>
+      const fileLabel = `<b>${esc(d.original_name)}</b> <span class="muted">${Math.round(d.size/1024)} КБ</span>`;
+      const description = s.summary || d.summary;
+      const hasDetails = d.preview?.trim() || d.last_error || d.warnings?.length ||
+        description || s.keywords?.length || s.evidence_excerpt;
+      const fileCell = hasDetails ? `<details data-document-id="${escAttr(d.id)}" ${openPreviews.has(d.id) ? 'open' : ''}>
+          <summary>${fileLabel}</summary>
+          ${d.engine ? `<div class="muted">Движок: ${esc(d.engine)}</div>` : ''}
+          ${d.llm_model ? `<div class="muted">LLM: ${esc(d.llm_model)}</div>` : ''}
+          ${d.last_error ? `<div class="err">${esc(d.last_error)}</div>` : ''}
           ${(d.warnings||[]).map(w=>`<div class="warn">⚠ ${esc(w)}</div>`).join('')}
-          <div class="muted">Описание:</div><div>${esc(s.summary||d.summary||'—')}</div>
-          <div class="muted">Тип: ${esc(s.document_type||'—')} · Ключевые слова: ${esc((s.keywords||[]).join(', ')||'—')}</div>
-          ${s.evidence_excerpt?`<div class="muted">Цитата: «${esc(s.evidence_excerpt)}»</div>`:''}
-          <div class="muted">Извлечённый текст:</div><pre class="preview">${esc(d.preview||'(пока нет)')}</pre>
-        </details></td>
+          ${description ? `<div class="muted">Описание:</div><div>${esc(description)}</div>` : ''}
+          ${s.keywords?.length ? `<div class="muted">Ключевые слова: ${esc(s.keywords.join(', '))}</div>` : ''}
+          ${s.evidence_excerpt ? `<div class="muted">Цитата: «${esc(s.evidence_excerpt)}»</div>` : ''}
+          ${d.preview?.trim() ? `<div class="muted">Извлечённый текст:</div><pre class="preview">${esc(d.preview)}</pre>` : ''}
+        </details>` : fileLabel;
+      return `<tr><td>${canApprove?`<input type="checkbox" data-id="${escAttr(d.id)}" ${draft?.checked ? 'checked' : ''}>`:''}</td>
+        <td>${fileCell}</td>
         <td>${esc(s.document_type||'—')}</td>
-        <td>${canApprove?`<select data-cat="${d.id}">${opts}</select>
-          <br><input type="text" data-title="${d.id}" value="${escAttr(s.title||'')}" placeholder="Название" style="margin-top:4px;width:180px">`
+        <td>${canApprove?`<select required aria-label="Папка для ${escAttr(d.original_name)}" data-cat="${escAttr(d.id)}">${opts}</select>
+          <br><input type="text" data-title="${d.id}" value="${escAttr(draft?.title ?? s.title ?? '')}" placeholder="Название" style="margin-top:4px;width:180px">`
           :esc(d.approved_category?catName(d.approved_category):(s.category_id?catName(s.category_id):'—'))}</td>
         <td>${stBadge(d.status)}<div class="muted">${esc(d.extraction_status||'')}</div></td>
         <td>${d.status==='failed'?`<button class="act ghost" onclick="retryDoc('${d.id}')">Повторить</button>`:''}
           ${canApprove?`<button class="act" onclick="approveDoc('${d.id}')">Подтвердить</button>`:''}</td></tr>`;
     }).join('')}</table></div>`;
 }
-async function approveDoc(id) {
-  const cat = document.querySelector(`[data-cat="${id}"]`);
-  const title = document.querySelector(`[data-title="${id}"]`);
+function collectApproval(id) {
+  const cat = document.querySelector(`[data-cat="${CSS.escape(id)}"]`);
+  if (!cat) return null;
+  if (!cat.value) {
+    cat.reportValidity();
+    return null;
+  }
+  return {
+    id,
+    category_id: cat.value,
+    title: cat.closest('tr').querySelector('[data-title]').value,
+    summary: '',
+  };
+}
+async function submitApprovals(approvals) {
   try {
-    await api(`/api/documents/${id}/approve`, {method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({category_id: cat?cat.value:'other', title: title?title.value:'', summary:''})});
+    for (const {id, ...body} of approvals) {
+      await api(`/api/documents/${encodeURIComponent(id)}/approve`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+      });
+    }
+  } catch (e) {
+    alert('Ошибка: ' + e.message);
+  } finally {
     loadReview(); loadArchive();
-  } catch (e) { alert('Ошибка: ' + e.message); }
+  }
+}
+async function approveDoc(id) {
+  const approval = collectApproval(id);
+  if (approval) await submitApprovals([approval]);
 }
 async function approveSelected() {
-  const boxes = [...document.querySelectorAll('input[type=checkbox][data-id]:checked')];
-  for (const b of boxes) await approveDoc(b.dataset.id);
+  const boxes = [...document.querySelectorAll('#reviewList input[type=checkbox][data-id]:checked')];
+  const approvals = [];
+  for (const box of boxes) {
+    const approval = collectApproval(box.dataset.id);
+    if (!approval) return;
+    approvals.push(approval);
+  }
+  if (approvals.length) await submitApprovals(approvals);
 }
 async function retryDoc(id) { await api(`/api/documents/${id}/retry`, {method:'POST'}); loadReview(); }
 async function loadArchive() {
