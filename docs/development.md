@@ -17,6 +17,14 @@ pip install -r backend/requirements.txt -r backend/requirements-dev.txt
 DATA_DIR=/tmp/aiarch-data pytest tests/ -x -q
 ```
 
+Путь `-r requirements.txt` внутри `backend/requirements-dev.txt` резолвится
+относительно самого файла — не `-r backend/requirements.txt`, иначе pip ищет
+`backend/backend/requirements.txt` и `make venv` ставит только продуктовые зависимости.
+
+`basedpyright` через pip тянет `nodejs-wheel` (~206 МБ). Если Node уже есть в системе,
+экономнее поставить его через npm (`npm i -g basedpyright@1.25.0`) — Makefile берёт
+`.venv/bin/basedpyright`, иначе `basedpyright` из `PATH`; версия должна совпадать с пином.
+
 ## Стандартные команды (Issue #3)
 
 ```bash
